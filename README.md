@@ -30,7 +30,10 @@ python -m unittest discover -s tests/python
 
 ## Run the API
 
-Set these environment variables before running the API:
+For a persistent database you can inspect and an API you can debug, use the
+[local Docker Desktop environment](#local-docker-desktop-environment) below.
+To supply your own database instead, set these environment variables before
+running the API:
 
 ```powershell
 dotnet run --project src/OakShore.Coach.Api --urls http://127.0.0.1:5180
@@ -66,6 +69,152 @@ body-weight update with freshness on both. The athlete reported no repeat
 sign-in or per-read approval prompt. A ChatGPT read from zero Azure replicas
 returned the saved value in about 42 seconds without either prompt. Claude
 acceptance remains separate from this ChatGPT pass.
+
+## Local Docker Desktop environment
+
+Use Docker Desktop in **Linux containers** mode, the .NET prerequisites above,
+and PowerShell. Run these commands from the repository root. SQL Server uses
+the same pinned SQL Server 2022 image as the tests, with a persistent Docker
+volume named `oakshore-coach-local_sql-data`. SQL and the optional API container
+publish ports on `127.0.0.1` only; this environment needs no Azure or GitHub login.
+
+### Start and debug
+
+```powershell
+.\infra\local.ps1
+dotnet run --project src/OakShore.Coach.Api --launch-profile Local
+```
+
+The setup waits for SQL Server, creates `coach` if absent, and saves the host
+API settings in .NET user secrets for `OakShore.Coach.Api.Local`. It generates
+the SQL password once in the gitignored `.local/compose.env`; subsequent starts
+reuse it. Keep that file while keeping the volume. User secrets are outside the
+repository and load only in **Development**. The checked-in launch profile sets
+that environment for both Visual Studio and `dotnet run`. These are local
+development credentials, not a production database login.
+
+Alternatively, after the setup, open `coach-mcp.sln` in Visual Studio, select
+`OakShore.Coach.Api` as the startup project and **Local** as its launch profile,
+and press **F5**. This profile listens on `http://127.0.0.1:5180`, matching the
+local settings and smoke command. Set a breakpoint in an MCP tool or `/ingest`, then
+run the smoke below. Do not run a host API and the API container on port 5180
+at the same time.
+
+Environment variables override user secrets. Remove any shell or Visual Studio
+overrides for `Authentication__Authority`, `Authentication__Audience`,
+`Server__PublicUrl`, `Ingest__BaseUrl` and `Persistence__ConnectionString` before
+using this setup. The API applies its idempotent schema migrations on startup.
+Check readiness with `Invoke-RestMethod http://127.0.0.1:5180/health`.
+
+To run the API in Docker instead, stop the host API and run:
+
+```powershell
+.\infra\local.ps1 -ApiContainer
+docker compose --env-file .local/compose.env --profile api logs --tail 50 api
+```
+
+This builds the repository's `Dockerfile` and serves the API at
+`http://127.0.0.1:5180`. The container sends its internal ingest calls to itself
+on port 8080; the host API sends them to itself on port 5180.
+
+### Inspect and verify authentication
+
+In Visual Studio, open **View → SQL Server Object Explorer → Add SQL Server**,
+or connect with SSMS. Use server `127.0.0.1,14330`, **SQL Server Authentication**,
+login `sa`, and the password after `COACH_LOCAL_SQL_PASSWORD=` in
+`.local/compose.env`. Select database `coach`, enable encryption and **Trust
+server certificate** for this local SQL instance. Expand **Databases → coach →
+Tables** to inspect rows, including `UserId`. For example:
+
+```sql
+SELECT UserId, COUNT(*) AS ActivityCount FROM dbo.Activities GROUP BY UserId;
+SELECT UserId, COUNT(*) AS SleepNightCount FROM dbo.SleepNights GROUP BY UserId;
+SELECT UserId, COUNT(*) AS DailySummaryCount FROM dbo.DailySummaries GROUP BY UserId;
+```
+
+`infra/local-smoke.py` is a small bearer-authenticated MCP HTTP client. It calls
+`get_sync_status` at the **local** `/mcp` endpoint and prints collection counts
+and freshness. Python 3 is sufficient; it makes no Garmin calls. Use the same
+WorkOS settings and saved SyncSignIn as the sync:
+
+```powershell
+$env:COACH_INGEST_AUTHORITY = 'https://proficient-steam-61-staging.authkit.app'
+$env:COACH_INGEST_CLIENT_ID = '<the sync public client id>'
+$env:COACH_INGEST_RESOURCE = 'https://oakshore-coach-api.yellowpond-6d7fb869.northeurope.azurecontainerapps.io/mcp'
+python infra/local-smoke.py --ingest-url http://127.0.0.1:5180/ingest
+```
+
+Ticket 12.1 saves these public settings in Windows **User** environment
+variables. In a terminal opened before that setup, load the saved values first:
+
+```powershell
+foreach ($name in @('COACH_INGEST_AUTHORITY', 'COACH_INGEST_CLIENT_ID', 'COACH_INGEST_RESOURCE')) {
+    Set-Item -Path "Env:$name" -Value ([Environment]::GetEnvironmentVariable($name, 'User'))
+}
+```
+
+On a fresh local database, add `--import-synthetic` to prove the importer can
+post an accepted Backfill, read its Activity through MCP, and replay it without
+changing counts or freshness. This stores one synthetic Activity (ID
+`910000000000000001`, dated 2020-01-01). The command also verifies that missing
+and malformed bearer tokens receive `401` at both `/ingest` and `/mcp`. It
+takes the same SyncSlot as the sync because refreshing rotates the saved
+sign-in. If `COACH_ACCESS_TOKEN` is set, that token overrides the saved sign-in;
+clear it when verifying the saved SyncSignIn. Tokens are never printed.
+
+The local API uses the hosted **authority and audience**, so WorkOS can issue
+the same token as for hosted ingest. The resource indicator above is required
+for this machine's saved sign-in: omitting it produced a different audience
+and `401` in the local check. `Server:PublicUrl` and `Ingest:BaseUrl`
+point locally; the audience remains the hosted `/mcp` URL. A loopback audience
+would reject the hosted token. The bearer validator and production deployment
+configuration are unchanged. Use the explicit bearer client above; this setup
+does not register a separate localhost OAuth resource or connect a cloud chat
+client to localhost. The result of the live sign-in check is recorded in
+[ticket 11](.scratch/03-garmin-sync/issues/11-export-import-rehearsal-and-production-run.md).
+
+For the later home-machine rehearsal, point the existing importer at the local
+ingest URL explicitly, keeping its saved sign-in settings:
+
+```powershell
+python src/sync/import_export_archive.py 'garmin dump' --export-set-index export-set-index.json --ingest-url http://127.0.0.1:5180/ingest
+```
+
+That real ExportImport belongs to the ticket's **Local rehearsal** section and
+waits for its home-machine prerequisites. No real archive is needed to build
+or verify this local environment.
+
+The sync and importer permit HTTP only to the literal address `127.0.0.1`
+for this local environment; remote ingest endpoints still require HTTPS.
+Ingest redirects are rejected so a bearer token stays on its intended endpoint.
+
+### Stop, restart and reset
+
+Stop a host API with **Shift+F5** or **Ctrl+C**, then stop the containers:
+
+```powershell
+docker compose --env-file .local/compose.env --profile api down
+```
+
+This removes the containers and network and keeps the SQL volume. Run the
+start command again to reuse the stored data. To switch from the container to
+Visual Studio, run `docker compose --env-file .local/compose.env stop api`
+first, then start the host API.
+
+To erase **all local Coach data**, stop the host API, remove this Compose
+project's volume, then start again:
+
+```powershell
+docker compose --env-file .local/compose.env --profile api down --volumes
+.\infra\local.ps1
+```
+
+The next API startup recreates an empty schema. This affects only the local
+Compose project, never Azure SQL. It keeps the generated password and the
+saved WorkOS and Garmin sign-ins. To remove the API's local settings too, run
+`dotnet user-secrets clear --project src/OakShore.Coach.Api`; the next setup
+recreates them. Do not delete `.local/compose.env` while retaining its SQL
+volume: SQL Server keeps its original password in that volume.
 
 ## Set up sign-in
 

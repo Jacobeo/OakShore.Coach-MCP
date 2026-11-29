@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <UserSecretsId>OakShore.Coach.Api.Local</UserSecretsId>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../OakShore.Coach.Domain/OakShore.Coach.Domain.csproj" />
     <ProjectReference Include="../OakShore.Coach.Infrastructure/OakShore.Coach.Infrastructure.csproj" />

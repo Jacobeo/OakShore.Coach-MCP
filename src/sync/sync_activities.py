@@ -19,7 +19,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import sync_sign_in
 from sync_slot import AlreadyRunning, sync_slot
@@ -358,16 +359,24 @@ def run_unless_already_running(
         return 0
 
 
+class _RejectIngestRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def post_to_ingest(url: str, token: Callable[[], str], batch: dict[str, Any]) -> None:
-    if not url.startswith("https://"):
-        raise ValueError("ingest URL must use HTTPS")
+    endpoint = urlsplit(url)
+    if endpoint.scheme != "https" and not (
+            endpoint.scheme == "http" and endpoint.hostname == "127.0.0.1"
+            and endpoint.username is None and endpoint.password is None):
+        raise ValueError("ingest URL must use HTTPS, or HTTP on 127.0.0.1 for local development")
     # Asked for per batch, not per run: a catch-up of many days outlives one token.
     request = Request(
         url, data=json.dumps(batch).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token()}"},
     )
     try:
-        with urlopen(request, timeout=60) as response:
+        with build_opener(_RejectIngestRedirects()).open(request, timeout=60) as response:
             if response.status != 200:
                 raise RuntimeError(f"Ingest returned HTTP {response.status}")
     except HTTPError as error:

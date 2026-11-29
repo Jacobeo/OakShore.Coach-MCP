@@ -1,0 +1,52 @@
+name: oakshore-coach-local
+
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-CU20-ubuntu-22.04
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${COACH_LOCAL_SQL_PASSWORD:?Run infra/local.ps1 first}
+    ports:
+      - "127.0.0.1:14330:1433"
+    volumes:
+      - sql-data:/var/opt/mssql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - SQLCMDPASSWORD="$${MSSQL_SA_PASSWORD}" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -Q "SELECT 1" -o /dev/null
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+
+  sql-init:
+    image: mcr.microsoft.com/mssql/server:2022-CU20-ubuntu-22.04
+    profiles: [tools]
+    depends_on:
+      sql:
+        condition: service_healthy
+    environment:
+      SQLCMDPASSWORD: ${COACH_LOCAL_SQL_PASSWORD:?Run infra/local.ps1 first}
+    entrypoint: /opt/mssql-tools18/bin/sqlcmd
+    command: ["-S", "sql", "-U", "sa", "-C", "-b", "-Q", "IF DB_ID(N'coach') IS NULL CREATE DATABASE [coach];"]
+
+  api:
+    profiles: [api]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      sql:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5180:8080"
+    environment:
+      Authentication__Authority: https://proficient-steam-61-staging.authkit.app
+      Authentication__Audience: https://oakshore-coach-api.yellowpond-6d7fb869.northeurope.azurecontainerapps.io/mcp
+      Server__PublicUrl: http://127.0.0.1:5180
+      Ingest__BaseUrl: http://127.0.0.1:8080
+      Persistence__ConnectionString: Server=sql,1433;Database=coach;User Id=sa;Password=${COACH_LOCAL_SQL_PASSWORD};Encrypt=True;TrustServerCertificate=True;
+
+volumes:
+  sql-data:

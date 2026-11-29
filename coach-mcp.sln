@@ -96,6 +96,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution 
 		.gitignore = .gitignore
 		Directory.Build.props = Directory.Build.props
 		Dockerfile = Dockerfile
+		compose.yaml = compose.yaml
 		README.md = README.md
 		AGENTS.md = AGENTS.md
 		CLAUDE.md = CLAUDE.md
@@ -108,6 +109,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Infrastructure", "Infrastru
 		infra\foundation.bicep = infra\foundation.bicep
 		infra\grant-database-access.ps1 = infra\grant-database-access.ps1
 		infra\grant-app.sql = infra\grant-app.sql
+		infra\local.ps1 = infra\local.ps1
+		infra\local-smoke.py = infra\local-smoke.py
 		infra\publish-image.ps1 = infra\publish-image.ps1
 		infra\smoke.ps1 = infra\smoke.ps1
 	EndProjectSection

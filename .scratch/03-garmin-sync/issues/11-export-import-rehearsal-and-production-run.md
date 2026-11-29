@@ -47,18 +47,18 @@ Nothing documented today runs the API against a database you can open. `dotnet
 test` starts a throwaway SQL Server container per run, and "Run the API" assumes
 a database that already exists.
 
-- [ ] A committed, documented Docker Desktop setup starts SQL Server with a
+- [x] A committed, documented Docker Desktop setup starts SQL Server with a
   persistent volume and creates the Coach database. The API runs from Visual
   Studio or `dotnet run` against it, so it can be debugged with breakpoints, or
   in a container built from the repository's `Dockerfile`.
-- [ ] The importer can post to the local API with a token the local API accepts,
+- [x] The importer can post to the local API with a token the local API accepts,
   and no change to production auth. A likely route is to configure the local API
   with the hosted WorkOS authority and audience, so the sync's saved sign-in
   works unchanged. That route is to be confirmed, not assumed.
-- [ ] The stored data can be inspected: a documented connection from Visual
+- [x] The stored data can be inspected: a documented connection from Visual
   Studio's SQL Server Object Explorer (or SSMS), and `get_sync_status` read
   through an MCP client against the local API.
-- [ ] Every new file is in `coach-mcp.sln`, and the README documents starting,
+- [x] Every new file is in `coach-mcp.sln`, and the README documents starting,
   resetting and stopping the environment. No real data or secrets are committed.
 
 ## Local rehearsal
@@ -106,3 +106,53 @@ ExerciseSets for every historic strength Activity would arrive too late and be
 dropped. Decided 2026-11-06: the rehearsal and the production run wait for
 ticket 10, so each historic Activity is imported once, together with its
 per-set detail, and ticket 10 needs no rule for filling in missing ExerciseSets.
+
+## Comments
+
+### 2026-11-29 — Local environment
+
+The Local environment section is implemented by `compose.yaml`,
+`infra/local.ps1`, the API's Local launch profile and Development user secrets,
+and `infra/local-smoke.py`. The README documents host and container startup,
+SQL Server Object Explorer/SSMS inspection, MCP inspection, stop/restart and reset.
+New files are included in `coach-mcp.sln`. The ticket's overall status remains
+ready-for-human: neither the real ExportArchive rehearsal nor production run
+was performed here, and Step 4's full-history reconciliation is not claimed.
+
+Demonstrated on Docker Desktop in Linux mode:
+
+- SQL Server creates `coach`; API startup creates its 12 tables. The host SQL
+  login at `127.0.0.1,14330` succeeded with encryption and trust of the local
+  server certificate. The generated password is in ignored `.local/compose.env`
+  and Development user secrets, never in tracked files.
+- The Dockerfile-built API and `dotnet run --launch-profile Local` both accepted
+  the existing saved SyncSignIn. The public settings were loaded from Windows
+  User environment variables because the running process had an older snapshot.
+  No new login, Azure deployment or production auth change was needed.
+- WorkOS authority and audience can match hosted ingest, but this machine's
+  configured resource indicator must also be sent when refreshing. Omitting it
+  issued a different audience and correctly returned `401`. Including the
+  hosted `/mcp` resource succeeded with the unchanged bearer validator.
+- The importer posted one synthetic Activity through local `/ingest`, and the
+  smoke command read it using `get_sync_status` over MCP. Replaying it preserved
+  the one Activity and all null freshness fields. Both `/ingest` and `/mcp`
+  rejected missing and malformed tokens with `401`.
+- Stopping/removing the containers without removing the volume preserved the
+  Activity; recreating them and running the host API read it again. Removing
+  this Compose project's volume and restarting produced zero records in SQL
+  and MCP, with the saved SyncSignIn still working.
+
+The sync/importer's transport permits HTTP only to literal `127.0.0.1`, because
+the local API uses HTTP. Remote endpoints still require HTTPS, and ingest
+redirects are rejected. Python boundary tests cover an actual loopback POST,
+remote HTTP rejection before requesting a token, and rejection of a redirect
+without forwarding the bearer header. No Garmin calls or real archive were
+needed for these checks.
+
+Final validation: `dotnet test coach-mcp.sln --no-restore` passed 150 MCP/API
+boundary tests and 19 architecture tests. The existing sync virtual environment's
+`python -m unittest discover -s tests/python` passed all 112 tests. Standards and
+Spec reviews have no remaining findings; the one test-lifecycle duplication
+suggestion was resolved. The importer CLI itself posted 1 record in 1 monthly
+Backfill with 0 records left out. Local containers were stopped and the
+synthetic-only volume removed after verification; the next start is fresh.

@@ -1,5 +1,13 @@
 {
   "profiles": {
+    "Local": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "http://127.0.0.1:5180"
+    },
     "OakShore.Coach.Api": {
       "commandName": "Project",
       "launchBrowser": true,

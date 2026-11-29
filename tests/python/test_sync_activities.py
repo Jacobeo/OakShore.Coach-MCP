@@ -3,8 +3,11 @@ import sys
 import tempfile
 import types
 import unittest
+from contextlib import contextmanager
 from datetime import date, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 from unittest.mock import patch
 
 
@@ -12,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src" / "sync"))
 
 from garmin_client import GarminAbort, GarminActivityClient, load_token_client  # noqa: E402
-from sync_activities import run  # noqa: E402
+from sync_activities import post_to_ingest, run  # noqa: E402
 from watermark import Watermark  # noqa: E402
 
 
@@ -94,7 +97,81 @@ def client(session, sleeps):
                                 sleep=sleeps.append)
 
 
+@contextmanager
+def local_ingest_server(handler):
+    with HTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 class ActivitySyncTests(unittest.TestCase):
+    def test_remote_http_ingest_is_rejected_before_obtaining_a_token(self):
+        for url in ("http://coach.example/ingest", "http://192.168.1.2/ingest",
+                    "http://127.0.0.1.example/ingest", "http://127.0.0.1@coach.example/ingest",
+                    "http://user:password@127.0.0.1/ingest", "http://localhost/ingest"):
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as directory:
+                tokens_requested = []
+                with self.assertRaisesRegex(ValueError, "HTTPS"):
+                    run(DAY, DAY, END, 1, Watermark(Path(directory, "watermark.json")),
+                        client(Session(Response(200, b"[]"), *daily_records(True)), []),
+                        lambda batch: post_to_ingest(url, lambda: tokens_requested.append(True), batch))
+                self.assertEqual([], tokens_requested)
+
+    def test_local_ingest_does_not_forward_its_bearer_token_on_a_redirect(self):
+        redirected = []
+
+        class Ingest(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.send_response(302)
+                self.send_header("Location", "/redirected")
+                self.end_headers()
+
+            def do_GET(self):
+                redirected.append(self.headers.get("Authorization"))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        with local_ingest_server(Ingest) as server, tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(RuntimeError, "302"):
+                run(DAY, DAY, END, 1, Watermark(Path(directory, "watermark.json")),
+                    client(Session(Response(200, b"[]"), *daily_records(True)), []),
+                    lambda batch: post_to_ingest(f"http://127.0.0.1:{server.server_port}/ingest",
+                                                 lambda: "fixture-token", batch))
+            self.assertEqual([], redirected)
+
+    def test_a_fixture_day_can_be_posted_to_the_local_ingest_with_a_bearer_token(self):
+        posted = []
+
+        class Ingest(BaseHTTPRequestHandler):
+            def do_POST(self):
+                posted.append((self.path, self.headers["Authorization"],
+                               json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        with local_ingest_server(Ingest) as server, tempfile.TemporaryDirectory() as directory:
+            run(DAY, DAY, END, 1, Watermark(Path(directory, "watermark.json")),
+                client(Session(Response(200, b"[]"), *daily_records(True)), []),
+                lambda batch: post_to_ingest(f"http://127.0.0.1:{server.server_port}/ingest",
+                                             lambda: "fixture-token", batch))
+
+        self.assertEqual([("/ingest", "Bearer fixture-token", {
+            "version": 4, "activityRange": {"fromDate": "2026-09-21", "toDate": "2026-09-21"},
+            "activities": [], "sleepNights": [], "dailySummaries": [],
+            "trainingLoads": [], "vo2maxEstimates": [],
+        })], posted)
+
     def test_a_dated_run_replays_the_fixture_day_by_day_enriching_each_strength_activity_once(self):
         session = Session(*corpus_responses())
         sleeps = []
