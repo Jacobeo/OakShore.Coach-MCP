@@ -185,6 +185,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "issues", "issues", "{C7F2B9
 		.scratch\03-garmin-sync\issues\10-export-fit-per-set-detail.md = .scratch\03-garmin-sync\issues\10-export-fit-per-set-detail.md
 		.scratch\03-garmin-sync\issues\11-export-import-rehearsal-and-production-run.md = .scratch\03-garmin-sync\issues\11-export-import-rehearsal-and-production-run.md
 		.scratch\03-garmin-sync\issues\12-day-to-day-sync-on-the-home-machine.md = .scratch\03-garmin-sync\issues\12-day-to-day-sync-on-the-home-machine.md
+		.scratch\03-garmin-sync\issues\12.1-home-machine-setup-before-export-import.md = .scratch\03-garmin-sync\issues\12.1-home-machine-setup-before-export-import.md
+		.scratch\03-garmin-sync\issues\12.2-unattended-sync-after-export-import.md = .scratch\03-garmin-sync\issues\12.2-unattended-sync-after-export-import.md
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Migrations", "Migrations", "{ABF7D3CB-0931-45E8-AE47-832D9411A212}"
@@ -220,6 +222,7 @@ EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Python tests", "Python tests", "{C6DA51B4-D77B-4FD2-B64B-E19D60C0045A}"
 	ProjectSection(SolutionItems) = preProject
 		tests\python\regenerate_ingest_batches.py = tests\python\regenerate_ingest_batches.py
+		tests\python\test_garmin_login.py = tests\python\test_garmin_login.py
 		tests\python\test_import_export_archive.py = tests\python\test_import_export_archive.py
 		tests\python\test_sync_activities.py = tests\python\test_sync_activities.py
 		tests\python\test_sync_daily_form.py = tests\python\test_sync_daily_form.py

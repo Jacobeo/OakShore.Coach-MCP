@@ -41,8 +41,10 @@ def alert_for(error: BaseException, when: datetime) -> SyncAlert:
     if isinstance(error, GarminReauthRequired):
         return SyncAlert(
             REAUTH_TITLE,
-            f"{error}, so the roughly annual interactive login is due. Complete it on the"
-            f" home machine; the sync stays stopped until you do.\nFound {local_time(when)}.",
+            f"{error}, so the roughly annual interactive login is due. On the home machine,"
+            f" run .\\src\\sync\\run-sync.ps1 --garmin-login from the repository root and"
+            f" complete Garmin's MFA prompt; the sync stays stopped until you do."
+            f"\nFound {local_time(when)}.",
             # Only this one waits on the athlete, so only this one interrupts them.
             priority="urgent", tags="key")
     if isinstance(error, SyncSignInRequired):

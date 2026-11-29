@@ -6,8 +6,9 @@ Desktop, where the result can be debugged and the stored data inspected, and the
 production run happens only on a deployment known to carry the Backfill rules.
 
 **Blocked by:** 09 Export archive backfill; 10 Export FIT parsing for historic
-per-set detail (only the rehearsal and the production run wait for it; the
-local environment can be built now).
+per-set detail; [12.1 Home-machine setup before the ExportImport](12.1-home-machine-setup-before-export-import.md).
+The rehearsal and production run wait for these tickets; the local environment
+can be built now.
 
 **Status:** ready-for-human
 
@@ -18,7 +19,7 @@ README sections "Run the API", "Deploy the body-weight slice" and "Export archiv
 
 ## Where this runs
 
-Every step below belongs on the one home machine ticket 12 sets up. The
+Every step below belongs on the one home machine ticket 12.1 sets up. The
 rehearsal exists to predict the production run, and both read the same
 ExportArchive: proving the import on one machine and running it from another
 proves nothing about the run that matters. The deploy goes there too, because
@@ -31,7 +32,7 @@ and Bicep, and a GitHub token for image publication.
 - [ ] The ExportArchive is on that machine. A fresh export request allows Garmin
   thirty days, so a copy held elsewhere is moved across rather than re-requested.
   `garmin dump/` is gitignored and cannot travel by git.
-- [ ] The Garmin token file is created there by ticket 12's interactive login,
+- [ ] The Garmin token file is created there by ticket 12.1's interactive login,
   which writes it where ADR 0006 puts it, and any copy on another machine is
   deleted. Under ADR 0001 the Garmin credentials stay at home.
 
@@ -79,7 +80,9 @@ a database that already exists.
   commit (`publish-image.ps1` builds from the working tree).
 - [ ] That image is deployed with `deploy.ps1`. It is confirmed live by comparing
   the active revision's image digest with the one just published, then by a
-  read-only `smoke.ps1` run. An older server would ignore `"backfill": true` and
+  read-only `smoke.ps1` run. The image deployed in ticket 12.1 can be reused if
+  its recorded commit and digest still match the required commit and active
+  revision. An older server would ignore `"backfill": true` and
   treat the ExportImport as a sync, which is exactly what ADR 0014 rules out, so this
   check is the gate.
 - [ ] Before the ExportImport, the time is noted for Azure SQL point-in-time restore,
@@ -87,7 +90,13 @@ a database that already exists.
 - [ ] The ExportImport runs against the hosted ingest. Afterwards, `get_sync_status`
   sync times are unchanged and the counts have grown by what the rehearsal
   predicted.
-- [ ] The nightly sync's next scheduled run succeeds after the ExportImport.
+
+## Handoff to unattended runs
+
+[Ticket 12.2](12.2-unattended-sync-after-export-import.md) follows the production
+ExportImport. It owns task registration and verification that the next scheduled
+sync succeeds, including missed-start recovery and a week of nightly runs. Those
+checks do not block this ticket's completion.
 
 ## Why this waits for ticket 10
 

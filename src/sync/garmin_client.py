@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import getpass
 import json
 import os
 import re
 import time
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 from urllib.parse import quote
 
 
@@ -25,6 +27,64 @@ class GarminReauthRequired(GarminAbort):
 
     def __init__(self, reason: str) -> None:
         super().__init__(401, reason)
+
+
+class _LoginStopped(BaseException):
+    # The SDK catches Exception to rotate fingerprints and login methods.
+    def __init__(self, status: int) -> None:
+        self.status = status
+
+
+@contextmanager
+def _stop_blocked_login_requests() -> Iterator[None]:
+    import requests
+    from curl_cffi import requests as cffi_requests
+
+    def checked(request: Callable[..., Any]) -> Callable[..., Any]:
+        def send(session: Any, *args: Any, **kwargs: Any) -> Any:
+            response = request(session, *args, **kwargs)
+            if response.status_code in (401, 403, 427, 429):
+                raise _LoginStopped(response.status_code)
+            try:
+                payload = response.json()
+            except (ValueError, TypeError):
+                payload = None
+            if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+                status = str(payload["error"].get("status-code"))
+                if status in ("401", "403", "427", "429"):
+                    raise _LoginStopped(int(status))
+            return response
+        return send
+
+    transports = (requests.Session, cffi_requests.Session)
+    originals = [(transport, transport.request) for transport in transports]
+    # Login runs alone in its CLI process under the SyncSlot. Restore both
+    # transport methods before returning to any other work in that process.
+    try:
+        for transport, request in originals:
+            transport.request = checked(request)
+        yield
+    except _LoginStopped as stopped:
+        raise GarminAbort(stopped.status, f"Garmin returned HTTP {stopped.status}; login stopped") from None
+    finally:
+        for transport, request in originals:
+            transport.request = request
+
+
+def interactive_login(token_dir: str | None = None) -> Path:
+    from garminconnect import Garmin
+    from garminconnect.client import token_file_path
+
+    location = Path(token_dir or os.environ.get("GARMINTOKENS") or "~/.garminconnect").expanduser()
+    email = input("Garmin email: ").strip()
+    password = getpass.getpass("Garmin password (not stored, not echoed): ")
+    client = Garmin()
+    # Renew from credentials even if an old token exists; a failed write must surface.
+    with _stop_blocked_login_requests():
+        client.client.login(email, password,
+                            prompt_mfa=lambda: input("MFA code from Garmin: ").strip())
+    client.client.dump(str(location))
+    return token_file_path(str(location))
 
 
 def load_token_client(

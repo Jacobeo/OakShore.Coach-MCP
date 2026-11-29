@@ -434,15 +434,35 @@ def main() -> int:
                         default=int(os.environ.get("COACH_INGEST_REDIRECT_PORT")
                                     or sync_sign_in.DEFAULT_REDIRECT_PORT),
                         help="loopback port the sign-in redirect returns to")
-    parser.add_argument("--login", action="store_true",
-                        help="sign in interactively once, then exit; every later run"
-                             " is unattended")
+    sign_ins = parser.add_mutually_exclusive_group()
+    sign_ins.add_argument("--login", action="store_true",
+                          help="sign in to WorkOS interactively once, then exit")
+    sign_ins.add_argument("--garmin-login", action="store_true",
+                          help="log in to Garmin interactively, save its token, then exit")
     args = parser.parse_args()
-    sign_in_file = Path(args.sign_in_file).expanduser()
     slot_file = Path(args.slot_file).expanduser()
+    if args.garmin_login:
+        from garmin_client import GarminAbort, interactive_login
+
+        try:
+            with sync_slot(slot_file):
+                token_file = interactive_login(args.token_dir)
+        except AlreadyRunning as held:
+            print(f"{held}; wait for it to finish before logging in to Garmin.", file=sys.stderr)
+            return 1
+        except GarminAbort as stopped:
+            print(str(stopped), file=sys.stderr)
+            if stopped.status in (403, 427, 429):
+                print("Do not retry now; Garmin blocked this login method or network."
+                      " Check the client before another attempt.",
+                      file=sys.stderr)
+            return 1
+        print(f"Garmin login saved at {token_file}")
+        return 0
     if args.login:
         if not args.authority or not args.client_id:
             parser.error("--authority and --client-id are required to sign in")
+        sign_in_file = Path(args.sign_in_file).expanduser()
         # Signing in writes the same file a running sync rotates, so it takes the
         # SyncSlot too rather than racing that write.
         try:

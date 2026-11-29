@@ -75,6 +75,7 @@ class ReauthenticationTests(unittest.TestCase):
         (alert,) = alerts
         self.assertEqual("Garmin sync needs its annual login", alert.title)
         self.assertIn("2026-10-20 19:04", alert.body)
+        self.assertIn(".\\src\\sync\\run-sync.ps1 --garmin-login", alert.body)
 
     def test_a_rate_limit_reports_a_fault_and_never_the_annual_login(self):
         posted, alerts = [], []

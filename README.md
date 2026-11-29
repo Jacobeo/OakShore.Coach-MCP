@@ -417,13 +417,13 @@ Time in zones contract rules:
   `sportProfileObservedAt`, and `timeInHeartRateZones`. The seconds are Garmin's,
   measured against the boundaries observed on that date.
 
-Run the manual sync on the home machine with Python installed and the Garmin
-token file already saved at `~/.garminconnect/garmin_tokens.json`. An explicit
+Run the manual sync on the home machine after completing the sync's
+[Garmin login](#log-in-to-garmin), which saves the token at
+`~/.garminconnect/garmin_tokens.json`. An explicit
 `--token-dir` overrides `$GARMINTOKENS` and that default. Set an access token
 for the same audience as MCP in `COACH_ACCESS_TOKEN`, then:
 
 ```powershell
-python -m pip install -r src/sync/requirements.txt
 $env:COACH_INGEST_URL = 'https://<app-host>/ingest'
 python src/sync/sync_activities.py --from-date 2026-09-21 --to-date 2026-09-22
 ```
@@ -439,8 +439,8 @@ call: their time in zones is read off the Activity list, and the zone
 boundaries are fetched at most once per run, only when an Activity carries
 time in zones. A 401, 403, or 429
 stops it without retrying; network errors and 5xx responses retry up to three
-times with backoff. A missing or expired saved Garmin token requires the
-interactive login flow from the strength-data spike before this command runs.
+times with backoff. A missing or refused saved Garmin token requires
+`.\src\sync\run-sync.ps1 --garmin-login` on the home machine before this command runs.
 No automated test contacts Garmin.
 
 ## Ingest version 3 and daily wellness
@@ -588,6 +588,8 @@ Three messages, kept distinct so one is never mistaken for another:
   all produce this one.
 - **"Garmin sync needs its annual login"**, at urgent priority, says the saved
   token is gone or refused and the roughly annual interactive login is due. It
+  names `.\src\sync\run-sync.ps1 --garmin-login`, run from the repository root
+  on the home machine, to complete the credential and MFA prompts. It
   is sent when no token file is saved, when the saved token is not
   authenticated, when Garmin rejects its refresh with a 401, and when a 401
   answers a read. A 403 is a bot challenge rather than an expired login
@@ -621,11 +623,80 @@ topic. The server must be HTTPS for the same reason.
 Every case above is asserted at the Python seam against a fake sender, so no
 automated test sends a real message or contacts a notification service.
 
+## Home-machine setup
+
+Follow this order on the home machine that will also run the ExportImport:
+
+1. [Install Python and the sync requirements](#log-in-to-garmin). Install the
+   [deployment prerequisites](#deploy-the-body-weight-slice) on this machine too.
+2. [Choose the earliest sync date](#watermark-runs) to meet or overlap the end
+   of the ExportArchive used in ticket 11.
+3. [Log in to Garmin](#log-in-to-garmin) on this machine. Create its token here;
+   remove any copy on another machine rather than transferring it.
+4. [Register the WorkOS OAuth client](#sign-in-once-so-a-run-needs-nobody),
+   using a public client with PKCE and the loopback redirect.
+5. [Run `--login`](#sign-in-once-so-a-run-needs-nobody) to save this machine's
+   SyncSignIn. Use the same athlete identity as the connected chat client.
+6. [Set the required user environment variables](#sign-in-once-so-a-run-needs-nobody):
+   `COACH_INGEST_URL`, `COACH_SYNC_EARLIEST_DATE`, `COACH_INGEST_AUTHORITY` and
+   `COACH_INGEST_CLIENT_ID`. Open a new terminal after changing user variables.
+7. [Publish and deploy](#deploy-the-body-weight-slice) from a clean checkout
+   of pushed `main`. Compare the active revision's image digest with the
+   published digest and run the read-only smoke check before the first hosted sync.
+8. [Run a manual sync](#run-it-by-hand) using the saved SyncSignIn, with no
+   `COACH_ACCESS_TOKEN` override.
+9. [Read `get_sync_status`](#confirm-the-last-successful-run-from-a-chat-client)
+   and record the run's dates, result, counts and sync times in
+   [ticket 12.1](.scratch/03-garmin-sync/issues/12.1-home-machine-setup-before-export-import.md).
+   Record the deployed commit and image digest there too; keep secrets out of the comment.
+10. Continue with [ticket 11's rehearsal and ExportImport](.scratch/03-garmin-sync/issues/11-export-import-rehearsal-and-production-run.md),
+    then [ticket 12.2](.scratch/03-garmin-sync/issues/12.2-unattended-sync-after-export-import.md)
+    for notifications and unattended runs.
+
+Publication can use a separate clean checkout of pushed `main` while the home
+sync's setup changes remain uncommitted. Check that the hosted API's build
+inputs match that source; the sync continues running from the home machine's
+working checkout.
+
 ## Scheduled and manual runs
 
 The sync runs itself each evening on the home machine, catches up on its own
 after the machine has been off, and can be triggered by hand straight after an
 Activity.
+
+### Log in to Garmin
+
+Install Python 3.12 or later on the home machine, then install the sync's
+requirements and log in from the repository root:
+
+```powershell
+python -m pip install -r src/sync/requirements.txt
+.\src\sync\run-sync.ps1 --garmin-login
+```
+
+Enter the Garmin email, password and MFA code when prompted. The password is
+hidden and is not saved. The command saves Garmin's token at
+`~/.garminconnect/garmin_tokens.json` (`%USERPROFILE%\.garminconnect\garmin_tokens.json`
+on Windows), then exits without fetching training data or posting to ingest.
+It needs no WorkOS or ingest settings. Later syncs load that token without
+prompting. Run the same command when Garmin requires its roughly annual login.
+
+The sync pins `garminconnect` 0.3.20, whose
+[mobile-login fix](https://github.com/cyberjunky/python-garminconnect/pull/479)
+loads the sign-in page before sending credentials. An older client can receive
+429 responses because its login flow is rejected, even without a rate limit.
+Login stops at the first 401, 403, 427 or 429 response. Check the client before
+repeating a blocked login; these responses do not establish an IP-wide block.
+
+`--token-dir <directory>` overrides `GARMINTOKENS`, which overrides
+`~/.garminconnect`, for both login and sync. Use the same location for both.
+The token stays on this machine; moving the sync means logging in on the new
+home machine ([ADR 0006](docs/adr/0006-garmin-token-file-location.md)).
+
+This is separate from the WorkOS `--login` below. Both commands take the
+SyncSlot; if another run holds it, login exits non-zero before prompting.
+Wait for that run to finish, then run the login command again. The two login
+flags cannot be used together.
 
 ### Sign in once, so a run needs nobody
 
@@ -634,9 +705,11 @@ cannot drive a scheduled run and would expire part-way through a long catch-up.
 The athlete signs in through WorkOS once per machine; the rotating refresh token
 that produces lets every later run issue its own access tokens.
 
-Register the sync as an OAuth client in WorkOS first — **Applications →
-Configuration** — allowing the authorization code grant with PKCE, offline
-access, and the loopback redirect `http://127.0.0.1:8765/callback`. Then:
+Register the sync as a **Public OAuth application** in WorkOS Staging first,
+following the [OAuth application guide](https://workos.com/docs/authkit/connect/oauth#public-applications).
+Use the authorization code grant with PKCE, offline access, and the loopback
+redirect `http://127.0.0.1:8765/callback`. This sync sends no client secret.
+Then:
 
 ```powershell
 $env:COACH_INGEST_AUTHORITY = 'https://proficient-steam-61-staging.authkit.app'
@@ -735,8 +808,9 @@ or `COACH_SYNC_SLOT`) rather than a flag written into a file: the system drops i
 when the process ends, however it ends, so a run killed part-way cannot lock the
 machine out until a reboot. The scheduled task is registered with
 `-MultipleInstances IgnoreNew` as well, so the scheduler does not start a second
-copy of its own either. `--login` takes the slot too: signing in writes the same
-file a running sync rotates, so it waits for the machine rather than racing it.
+copy of its own either. `--login` and `--garmin-login` take the slot too: each
+writes a token file a running sync may refresh, so an overlapping login is
+refused before it prompts or writes.
 
 ### Confirm the last successful run from a chat client
 
