@@ -10,7 +10,7 @@ per-set detail; [12.1 Home-machine setup before the ExportImport](12.1-home-mach
 The rehearsal and production run wait for these tickets; the local environment
 can be built now.
 
-**Status:** ready-for-human
+**Status:** done
 
 **Source:** [Garmin sync](../../03-garmin-sync.md), [ADR 0014](../../../docs/adr/0014-export-data-is-backfill-only.md),
 [ADR 0001](../../../docs/adr/0001-sync-runs-at-home.md),
@@ -29,10 +29,10 @@ that machine is the one carrying the Azure and GitHub credentials. Decided
 That machine needs Docker with Linux containers, dotnet, Python 3, Azure CLI
 and Bicep, and a GitHub token for image publication.
 
-- [ ] The ExportArchive is on that machine. A fresh export request allows Garmin
+- [x] The ExportArchive is on that machine. A fresh export request allows Garmin
   thirty days, so a copy held elsewhere is moved across rather than re-requested.
   `garmin dump/` is gitignored and cannot travel by git.
-- [ ] The Garmin token file is created there by ticket 12.1's interactive login,
+- [x] The Garmin token file is created there by ticket 12.1's interactive login,
   which writes it where ADR 0006 puts it, and any copy on another machine is
   deleted. Under ADR 0001 the Garmin credentials stay at home.
 
@@ -63,7 +63,7 @@ a database that already exists.
 
 ## Local rehearsal
 
-- [ ] With the nightly sync's behaviour reproduced locally (some recent days and
+- [x] With the nightly sync's behaviour reproduced locally (some recent days and
   Activities synced first), an ExportImport of the real `garmin dump/` runs, and
   the results are recorded below as a comment:
   - the importer's closing counts, and how many records were left out;
@@ -71,23 +71,23 @@ a database that already exists.
   - spot checks of a few historic Activities and days against Garmin Connect;
   - confirmation that the synced days and Activities kept their values, and
     that `get_sync_status` sync times did not move.
-- [ ] A second ExportImport changes nothing.
-- [ ] Any defect found is fixed in its own change before the production run.
+- [x] A second ExportImport changes nothing.
+- [x] Any defect found is fixed in its own change before the production run.
 
 ## Production run
 
-- [ ] `main` is pushed, and the image is built from a clean checkout of that
+- [x] `main` is pushed, and the image is built from a clean checkout of that
   commit (`publish-image.ps1` builds from the working tree).
-- [ ] That image is deployed with `deploy.ps1`. It is confirmed live by comparing
+- [x] That image is deployed with `deploy.ps1`. It is confirmed live by comparing
   the active revision's image digest with the one just published, then by a
   read-only `smoke.ps1` run. The image deployed in ticket 12.1 can be reused if
   its recorded commit and digest still match the required commit and active
   revision. An older server would ignore `"backfill": true` and
   treat the ExportImport as a sync, which is exactly what ADR 0014 rules out, so this
   check is the gate.
-- [ ] Before the ExportImport, the time is noted for Azure SQL point-in-time restore,
+- [x] Before the ExportImport, the time is noted for Azure SQL point-in-time restore,
   and `get_sync_status` is recorded.
-- [ ] The ExportImport runs against the hosted ingest. Afterwards, `get_sync_status`
+- [x] The ExportImport runs against the hosted ingest. Afterwards, `get_sync_status`
   sync times are unchanged and the counts have grown by what the rehearsal
   predicted.
 
@@ -156,3 +156,108 @@ Spec reviews have no remaining findings; the one test-lifecycle duplication
 suggestion was resolved. The importer CLI itself posted 1 record in 1 monthly
 Backfill with 0 records left out. Local containers were stopped and the
 synthetic-only volume removed after verification; the next start is fresh.
+
+### 2026-11-29T18:03:55.8988884+00:00 - ExportImport rehearsal and production run
+
+- Same home machine used throughout: LAPTOP-35Q6LF9C.
+- ExportArchive SHA256: `8b575b77f28877faaecdd57f5fdefb0313844ff95edfe0adf0caeadaf74a8243`; ExportSetIndex SHA256: `0A22FB8DAE9A592AEA15336ABD0C3867DFEC5579F73F1FAA2F9BB57C3AAE5B65`.
+- Local sync range: 2026-03-19 through 2026-03-23; separate local Watermark.
+- Local first import: 3885 records, 55 batches, 0 left out.
+- Seeded SQL values and MCP freshness preserved; second import changed no SQL row or SyncStatus.
+- Garmin Connect spot checks: Checked Activities 14064063271, 18424365465 and 24272601315, plus wellness on 2024-06-18 and 2026-09-16; values match Garmin Connect.
+- Clean pushed main: `81e98e58bdb10b78213b6959b64fae1899a9dfce`; active digest: `ghcr.io/jacobeo/oakshore-coach-api@sha256:b1c9869452c34324817737ff7f494b8493af14f06e505dc1238e75dfed652d79`; revision: `oakshore-coach-api--0000005`.
+- Read-only smoke: 2026-11-29T19:01:18.9447090+01:00. Restore reference UTC: 2026-11-29T18:02:43.0905849+00:00.
+- Production: 3885 records, 55 batches, 0 left out.
+- Reviewed production predictions: {"ExerciseSet":4629,"SportProfile":0,"AthleteProfile":1,"Activity":606,"VO2max":1,"TrainingLoad":1,"DailySummary":1641,"SleepNight":1641}. Hosted Activity and wellness day are outside the archive. Expect all 605 Activities, 4629 ExerciseSets, 1640 SleepNights and 1640 DailySummaries to be added.
+- Production collection counts match reviewed predictions; sync times and latest synced date unchanged.
+
+#### baseline-status.json
+
+| Collection | Count | Last synced |
+| --- | ---: | --- |
+| AthleteProfile | 0 |  |
+| Activity | 3 | 2026-11-29T16:12:18.7346768+00:00 |
+| ExerciseSet | 34 | 2026-11-29T16:12:18.7346768+00:00 |
+| SportProfile | 1 | 2026-11-29T16:12:18.7346768+00:00 |
+| SleepNight | 4 | 2026-11-29T16:12:18.7346768+00:00 |
+| DailySummary | 5 | 2026-11-29T16:12:18.7346768+00:00 |
+| TrainingLoad | 5 | 2026-11-29T16:12:18.7346768+00:00 |
+| VO2max | 2 | 2026-11-29T16:12:18.7346768+00:00 |
+
+#### local-import-status.json
+
+| Collection | Count | Last synced |
+| --- | ---: | --- |
+| AthleteProfile | 0 |  |
+| Activity | 605 | 2026-11-29T16:12:18.7346768+00:00 |
+| ExerciseSet | 4627 | 2026-11-29T16:12:18.7346768+00:00 |
+| SportProfile | 1 | 2026-11-29T16:12:18.7346768+00:00 |
+| SleepNight | 1640 | 2026-11-29T16:12:18.7346768+00:00 |
+| DailySummary | 1640 | 2026-11-29T16:12:18.7346768+00:00 |
+| TrainingLoad | 5 | 2026-11-29T16:12:18.7346768+00:00 |
+| VO2max | 2 | 2026-11-29T16:12:18.7346768+00:00 |
+
+#### local-replay-status.json
+
+| Collection | Count | Last synced |
+| --- | ---: | --- |
+| AthleteProfile | 0 |  |
+| Activity | 605 | 2026-11-29T16:12:18.7346768+00:00 |
+| ExerciseSet | 4627 | 2026-11-29T16:12:18.7346768+00:00 |
+| SportProfile | 1 | 2026-11-29T16:12:18.7346768+00:00 |
+| SleepNight | 1640 | 2026-11-29T16:12:18.7346768+00:00 |
+| DailySummary | 1640 | 2026-11-29T16:12:18.7346768+00:00 |
+| TrainingLoad | 5 | 2026-11-29T16:12:18.7346768+00:00 |
+| VO2max | 2 | 2026-11-29T16:12:18.7346768+00:00 |
+
+#### production-before.json
+
+| Collection | Count | Last synced |
+| --- | ---: | --- |
+| AthleteProfile | 1 | 2026-09-27T09:07:43.7162998+00:00 |
+| Activity | 1 | 2026-11-29T15:09:14.9036159+00:00 |
+| ExerciseSet | 0 | 2026-11-29T15:09:14.9036159+00:00 |
+| SportProfile | 0 |  |
+| SleepNight | 1 | 2026-11-29T15:09:14.9036159+00:00 |
+| DailySummary | 1 | 2026-11-29T15:09:14.9036159+00:00 |
+| TrainingLoad | 1 | 2026-11-29T15:09:14.9036159+00:00 |
+| VO2max | 1 | 2026-11-29T15:09:14.9036159+00:00 |
+
+#### production-after.json
+
+| Collection | Count | Last synced |
+| --- | ---: | --- |
+| AthleteProfile | 1 | 2026-09-27T09:07:43.7162998+00:00 |
+| Activity | 606 | 2026-11-29T15:09:14.9036159+00:00 |
+| ExerciseSet | 4629 | 2026-11-29T15:09:14.9036159+00:00 |
+| SportProfile | 0 |  |
+| SleepNight | 1641 | 2026-11-29T15:09:14.9036159+00:00 |
+| DailySummary | 1641 | 2026-11-29T15:09:14.9036159+00:00 |
+| TrainingLoad | 1 | 2026-11-29T15:09:14.9036159+00:00 |
+| VO2max | 1 | 2026-11-29T15:09:14.9036159+00:00 |
+
+Ticket 12.2 owns task registration and unattended-run evidence.
+
+### 2026-11-29 — Acceptance review and completion
+
+Reviewed the production-run report above against every acceptance check. The
+ExportArchive and both sign-ins were used on the home machine proven in ticket
+12.1. The archive and FIT index fingerprints bind the local and production runs
+to the same inputs. The athlete's recorded Garmin Connect spot checks passed.
+
+A separate audit of the saved SQL snapshots confirms every seeded row retained
+its values after the first ExportImport and the complete row sets were identical
+after replay. The local SyncStatus was identical after replay. Production counts
+match the reviewed predictions, with all collection sync times, overall freshness
+and the latest synced day unchanged.
+
+No importer or server defect was found during the rehearsal. The one-off wizard's
+empty-table snapshot handling and saved registry-credential lookup were corrected
+before the production run. The wizard and private snapshots remain ignored local
+artifacts; the reviewed report records the acceptance evidence.
+
+Ticket 11's Local environment, Local rehearsal and Production run checks are
+complete. This closure records the verified run from source commit
+`81e98e58bdb10b78213b6959b64fae1899a9dfce`; it changes ticket documentation only.
+Ticket 12.2 owns notification setup, task registration, first unattended-run
+verification, missed-start recovery and the week of observations.
