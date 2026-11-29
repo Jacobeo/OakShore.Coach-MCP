@@ -12,7 +12,33 @@ local environment can be built now).
 **Status:** ready-for-human
 
 **Source:** [Garmin sync](../../03-garmin-sync.md), [ADR 0014](../../../docs/adr/0014-export-data-is-backfill-only.md),
+[ADR 0001](../../../docs/adr/0001-sync-runs-at-home.md),
+[ADR 0006](../../../docs/adr/0006-garmin-token-file-location.md),
 README sections "Run the API", "Deploy the body-weight slice" and "Export archive backfill".
+
+## Where this runs
+
+Every step below belongs on the one home machine ticket 12 sets up. The
+rehearsal exists to predict the production run, and both read the same
+ExportArchive: proving the import on one machine and running it from another
+proves nothing about the run that matters. The deploy goes there too, because
+that machine is the one carrying the Azure and GitHub credentials. Decided
+2026-11-29.
+
+That machine needs Docker with Linux containers, dotnet, Python 3, Azure CLI
+and Bicep, and a GitHub token for image publication.
+
+- [ ] The ExportArchive is on that machine. A fresh export request allows Garmin
+  thirty days, so a copy held elsewhere is moved across rather than re-requested.
+  `garmin dump/` is gitignored and cannot travel by git.
+- [ ] The Garmin token file is created there by ticket 12's interactive login,
+  which writes it where ADR 0006 puts it, and any copy on another machine is
+  deleted. Under ADR 0001 the Garmin credentials stay at home.
+
+The local environment below is the exception: it is ordinary code with no Azure
+or GitHub in it, so it can be written and proven on any machine with Docker in
+Linux mode and then pushed, leaving the home machine to pull an environment that
+already works. Everything from the rehearsal onward happens at home.
 
 ## Local environment
 
