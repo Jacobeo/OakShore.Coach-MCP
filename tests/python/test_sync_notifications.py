@@ -141,11 +141,11 @@ class TransientFailureTests(unittest.TestCase):
 
 
 class NtfyTests(unittest.TestCase):
-    def notifier(self, sent, token=None):
+    def notifier(self, sent, token="tk_fixture"):
         return NtfyNotifier("https://ntfy.example", "coach-s3cret", token,
                             send=lambda url, headers, body: sent.append((url, headers, body)))
 
-    def test_an_alert_is_posted_to_the_configured_topic_as_a_titled_message(self):
+    def test_a_syncalert_is_emailed_to_the_verified_account_address(self):
         posted, sent = [], []
 
         run_notifying_failures(sync_one_day(Session(Response(429)), posted),
@@ -155,7 +155,8 @@ class NtfyTests(unittest.TestCase):
         self.assertEqual("https://ntfy.example/coach-s3cret", url)
         self.assertEqual("Garmin sync failed", headers["Title"])
         self.assertIn(b"429", body)
-        self.assertNotIn("Authorization", headers)
+        self.assertEqual("Bearer tk_fixture", headers["Authorization"])
+        self.assertEqual("yes", headers["Email"])
 
     def test_the_annual_login_is_the_more_urgent_of_the_two_messages(self):
         posted, sent = [], []
@@ -177,25 +178,44 @@ class NtfyTests(unittest.TestCase):
 
         self.assertEqual("Bearer tk_abc", sent[0][1]["Authorization"])
 
-    def test_a_notification_that_cannot_be_sent_reports_the_fault_without_the_topic(self):
+    def test_a_syncalert_delivery_failure_redacts_the_topic_and_account_token(self):
         posted, complaints = [], []
 
         def refuse(url, headers, body):
-            raise RuntimeError(f"POST {url} was refused")
+            raise RuntimeError(f"POST {url} with {headers['Authorization']} was refused")
 
-        notifier = NtfyNotifier("https://ntfy.example", "coach-s3cret", send=refuse)
+        notifier = NtfyNotifier("https://ntfy.example", "coach-s3cret", "tk_fixture", send=refuse)
         exit_code = run_notifying_failures(sync_one_day(Session(Response(429)), posted),
                                            notifier, now=lambda: WHEN, warn=complaints.append)
 
         said = " ".join(complaints)
         self.assertEqual(1, exit_code)
         self.assertNotIn("coach-s3cret", said)
+        self.assertNotIn("tk_fixture", said)
         self.assertIn("<topic>", said)
+        self.assertIn("<token>", said)
         self.assertIn("429", said)
 
     def test_a_plaintext_server_is_refused_because_the_topic_travels_in_the_url(self):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
-            NtfyNotifier("http://ntfy.example", "coach-s3cret")
+            NtfyNotifier("http://ntfy.example", "coach-s3cret", "tk_fixture")
+
+    def test_each_syncalert_kind_requests_email_delivery(self):
+        failures = (RuntimeError("ingest refused"), SyncSignInRequired("sign in again"))
+        for error in failures:
+            with self.subTest(error=type(error).__name__):
+                sent = []
+
+                def sync():
+                    raise error
+
+                self.assertEqual(1, run_notifying_failures(sync, self.notifier(sent), now=lambda: WHEN))
+                self.assertEqual("yes", sent[0][1]["Email"])
+
+    def test_email_requires_an_account_token(self):
+        for token in (None, "", "   "):
+            with self.subTest(token=token), self.assertRaisesRegex(ValueError, "account token"):
+                NtfyNotifier("https://ntfy.example", "coach-s3cret", token)
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -212,11 +232,12 @@ class ConfigurationTests(unittest.TestCase):
         (url, headers, _) = sent[0]
         self.assertEqual("https://ntfy.example/coach-s3cret", url)
         self.assertEqual("Bearer tk_abc", headers["Authorization"])
+        self.assertEqual("yes", headers["Email"])
 
     def test_ntfy_sh_is_the_server_when_none_is_configured(self):
         posted, sent = [], []
         notify = notifier_from_environment(
-            {"COACH_NTFY_TOPIC": "coach-s3cret"},
+            {"COACH_NTFY_TOPIC": "coach-s3cret", "COACH_NTFY_TOKEN": "tk_fixture"},
             send=lambda url, headers, body: sent.append((url, headers, body)))
 
         run_notifying_failures(sync_one_day(Session(Response(429)), posted), notify,
@@ -239,7 +260,8 @@ class ConfigurationTests(unittest.TestCase):
         posted, complaints = [], []
 
         notify = notifier_from_environment(
-            {"COACH_NTFY_TOPIC": "coach-s3cret", "COACH_NTFY_SERVER": "http://nas.local"},
+            {"COACH_NTFY_TOPIC": "coach-s3cret", "COACH_NTFY_TOKEN": "tk_fixture",
+             "COACH_NTFY_SERVER": "http://nas.local"},
             warn=complaints.append)
         exit_code = run_notifying_failures(sync_one_day(Session(*empty_day()), posted), notify,
                                            now=lambda: WHEN, warn=complaints.append)
@@ -249,6 +271,39 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(1, len(posted))
         self.assertIn("HTTPS", said)
         self.assertNotIn("coach-s3cret", said)
+
+    def test_missing_email_authorization_warns_and_still_syncs_without_sending(self):
+        posted, sent, complaints = [], [], []
+        notify = notifier_from_environment(
+            {"COACH_NTFY_TOPIC": "coach-s3cret"}, warn=complaints.append,
+            send=lambda *request: sent.append(request))
+
+        exit_code = run_notifying_failures(sync_one_day(Session(*empty_day()), posted), notify,
+                                           now=lambda: WHEN)
+
+        self.assertEqual(0, exit_code)
+        self.assertEqual(1, len(posted))
+        self.assertEqual([], sent)
+        self.assertEqual(1, len(complaints))
+        self.assertIn("COACH_NTFY_TOKEN", complaints[0])
+        self.assertIn("email", complaints[0])
+        self.assertNotIn("coach-s3cret", complaints[0])
+
+    def test_an_account_token_used_as_the_topic_never_leaves_the_machine(self):
+        posted, sent, complaints = [], [], []
+        notify = notifier_from_environment(
+            {"COACH_NTFY_TOPIC": "tk_fixture", "COACH_NTFY_TOKEN": "tk_fixture"},
+            warn=complaints.append, send=lambda *request: sent.append(request))
+
+        exit_code = run_notifying_failures(sync_one_day(Session(Response(429)), posted), notify,
+                                           now=lambda: WHEN, warn=complaints.append)
+
+        self.assertEqual(1, exit_code)
+        self.assertEqual([], posted)
+        self.assertEqual([], sent)
+        self.assertIn("topic must differ", " ".join(complaints))
+        self.assertIn("429", " ".join(complaints))
+        self.assertNotIn("tk_fixture", " ".join(complaints))
 
     def test_a_machine_with_no_topic_configured_still_reports_a_failure_to_its_logs(self):
         posted, complaints = [], []
@@ -324,6 +379,19 @@ class SavedTokenTests(unittest.TestCase):
 
             self.assertEqual(1, exit_code)
             self.assertEqual("Garmin sync failed", alerts[0].title)
+
+    def test_a_garmin_refresh_timeout_names_the_service_in_the_syncalert(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "garmin_tokens.json").write_text("fixture", encoding="utf-8")
+            inner = SavedToken(refresh_error=TimeoutError("The read operation timed out"))
+            alerts = []
+
+            exit_code = run_notifying_failures(lambda: self.load(directory, inner),
+                                               alerts.append, now=lambda: WHEN)
+
+            self.assertEqual(1, exit_code)
+            self.assertEqual("Garmin sync failed", alerts[0].title)
+            self.assertIn("Garmin token refresh failed after 3 attempts", alerts[0].body)
 
 
 if __name__ == "__main__":

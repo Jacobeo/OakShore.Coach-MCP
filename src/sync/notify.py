@@ -1,8 +1,4 @@
-"""The push notification a failed run sends to the athlete's phone, from the home
-machine (ADR 0001). Azure cannot tell a failed sync from a machine switched off, so
-it sends nothing. A fault that healed on retry never reaches here: only a run that
-gave up does. The topic is the only credential the service has, so it lives in the
-home machine's environment and is kept out of logs and this repository."""
+"""Sends SyncAlerts by email from the home machine (ADR 0001)."""
 
 from __future__ import annotations
 
@@ -66,37 +62,40 @@ def post_to_ntfy(url: str, headers: dict[str, str], body: bytes) -> None:
 
 
 class NtfyNotifier:
-    """Sends a SyncAlert to one ntfy topic."""
+    """Emails a SyncAlert to the ntfy account's verified primary address."""
 
     def __init__(
         self,
         server: str,
         topic: str,
-        token: str | None = None,
+        token: str,
         send: Callable[[str, dict[str, str], bytes], None] = post_to_ntfy,
     ) -> None:
         if not server.startswith("https://"):
             raise ValueError("notification server must use HTTPS; the topic travels in the URL")
         if not topic:
             raise ValueError("notification topic must not be empty")
+        if not token or not token.strip():
+            raise ValueError("notification email requires an ntfy account token")
+        if topic == token:
+            raise ValueError("notification topic must differ from the account token")
         self._url = f"{server.rstrip('/')}/{topic}"
         self._topic = topic
         self._token = token
         self._send = send
 
     def redacted(self, text: str) -> str:
-        """Whatever is said about a send, said without naming the topic."""
-        return text.replace(self._topic, "<topic>")
+        """Keep the topic and account token out of delivery errors."""
+        return text.replace(self._token, "<token>").replace(self._topic, "<topic>")
 
     def __call__(self, alert: SyncAlert) -> None:
         headers = {"Title": alert.title, "Priority": alert.priority, "Tags": alert.tags,
-                   "Content-Type": "text/plain; charset=utf-8"}
-        if self._token:
-            headers["Authorization"] = f"Bearer {self._token}"
+                   "Content-Type": "text/plain; charset=utf-8",
+                   "Authorization": f"Bearer {self._token}", "Email": "yes"}
         try:
             self._send(self._url, headers, alert.body.encode("utf-8"))
         except Exception as error:
-            # Whatever the service says may quote the URL, and the URL carries the topic.
+            # Provider failures may quote the request URL or authorization header.
             raise RuntimeError(self.redacted(f"{error}")) from None
 
 
@@ -111,13 +110,17 @@ def notifier_from_environment(
     environ = os.environ if environ is None else environ
     topic = environ.get("COACH_NTFY_TOPIC")
     if not topic:
-        warn("No COACH_NTFY_TOPIC is configured, so a failed run will reach no phone.")
+        warn("No COACH_NTFY_TOPIC is configured, so a failed run will send no email.")
+        return lambda alert: None
+    token = environ.get("COACH_NTFY_TOKEN")
+    if not token:
+        warn("No COACH_NTFY_TOKEN is configured, so a failed run will send no email.")
         return lambda alert: None
     try:
         return NtfyNotifier(environ.get("COACH_NTFY_SERVER") or DEFAULT_SERVER, topic,
-                            environ.get("COACH_NTFY_TOKEN"), send)
+                            token, send)
     except ValueError as unusable:
-        warn(f"{unusable}, so a failed run will reach no phone.")
+        warn(f"{unusable}, so a failed run will send no email.")
         return lambda alert: None
 
 
@@ -136,7 +139,7 @@ def run_notifying_failures(
         try:
             notify(alert)
         except Exception as undelivered:
-            # A phone that was not reached is not a reason to lose the failure itself.
+            # Delivery failure must preserve the sync failure that caused the email.
             warn(f"The notification could not be sent: {undelivered}")
         return 1
     return 0

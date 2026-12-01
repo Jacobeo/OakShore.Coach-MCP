@@ -711,23 +711,48 @@ Watermark lives at `~/.coach-sync/watermark.json` (`--watermark-file`, or
 resyncing everything. Re-running over an already-synced period re-posts only the
 current day's identical batch, which the store treats as the same delivery.
 
+An ingest POST retries network failures and HTTP 5xx up to three attempts, with
+one- and two-second backoff. Each attempt waits up to 60 seconds for the hosted
+API and obtains a current access token. This lets a cold API recover without
+fetching the day's Garmin data again. The same IngestBatch bytes are replayed,
+so ingest's idempotence also covers a request accepted before its response timed
+out. The Watermark advances only after acceptance. Redirects, authentication
+failures, rate limits and other client errors stop the run immediately.
+
+Failure messages identify Garmin reads, Garmin token refresh, the WorkOS token
+endpoint or hosted ingest. A WorkOS refresh timeout is not automatically retried:
+the issuer may already have rotated the token before its response was lost.
+
 ## Failure notifications
 
-A run that gives up sends one push notification to the athlete's phone through
+A run that gives up sends one email to the athlete through
 [ntfy](https://ntfy.sh), from the home machine. Azure sends nothing: it cannot
 tell a failed sync from a machine that is switched off
 ([ADR 0001](docs/adr/0001-sync-runs-at-home.md)). The agent-facing signal is
 separate, and is the freshness time every MCP response already carries.
 
-```powershell
-$env:COACH_NTFY_TOPIC = '<your-topic>'
-```
+1. Open [ntfy Account](https://ntfy.sh/account), create an account or sign in,
+   and add and verify the email address that should receive SyncAlerts. Select
+   it as the primary address if the account has more than one.
+2. In **Account**, create an access token for the home sync. Record its expiry
+   and choose a lifetime covering the intended unattended period.
+3. Choose a long, unpredictable topic name. Save the topic and access token as
+   **Windows User environment variables** using the settings below, then open
+   a new terminal. Keep both values outside this repository.
+
+The sender requests delivery to the authenticated account's verified primary
+address with `Email: yes`; no recipient address is stored on the home machine.
+Use the existing mail client to read the messages. ntfy documents a free limit
+of five emails per day; delivery must be confirmed in the inbox, since an
+accepted publish is not proof of receipt.
+See [ntfy email delivery](https://docs.ntfy.sh/publish/#e-mail-notifications) and
+[access tokens](https://docs.ntfy.sh/publish/#access-tokens).
 
 | Variable | Value |
 | --- | --- |
-| `COACH_NTFY_TOPIC` | The ntfy topic to publish to. Treat it as a secret: anyone holding it can read your notifications and send you their own. Required for a run to reach a phone |
+| `COACH_NTFY_TOPIC` | Required ntfy publishing topic. Treat it as a secret: anyone holding an unreserved topic name can read its messages and publish to it |
 | `COACH_NTFY_SERVER` | Base URL of the ntfy server, HTTPS only. Defaults to `https://ntfy.sh` |
-| `COACH_NTFY_TOKEN` | Bearer token, for a topic reserved on an account or a self-hosted server. Optional |
+| `COACH_NTFY_TOKEN` | Required access token for the ntfy account whose verified primary address receives the email. Keep it secret |
 
 Three messages, kept distinct so one is never mistaken for another:
 
@@ -763,11 +788,11 @@ send. A notification that cannot
 be delivered never masks the failure that caused it: the run still exits
 non-zero with the original error.
 
-The topic is held only in the home machine's environment. It is never written to
-this repository, never printed, and never appears in an error message — anything
-the notification service says about a failed send has the topic replaced with
-`<topic>` before it is reported, because the URL it is quoted in carries the
-topic. The server must be HTTPS for the same reason.
+The topic and account token stay in the home machine's private configuration.
+They are never written to this repository or printed. Delivery errors replace
+them with `<topic>` and `<token>` before reporting them, because provider
+responses can quote the request URL or authorization header. The server must
+be HTTPS for the same reason.
 
 Every case above is asserted at the Python seam against a fake sender, so no
 automated test sends a real message or contacts a notification service.
@@ -799,8 +824,16 @@ Follow this order on the home machine that will also run the ExportImport:
    [ticket 12.1](.scratch/03-garmin-sync/issues/12.1-home-machine-setup-before-export-import.md).
    Record the deployed commit and image digest there too; keep secrets out of the comment.
 10. Continue with [ticket 11's rehearsal and ExportImport](.scratch/03-garmin-sync/issues/11-export-import-rehearsal-and-production-run.md),
-    then [ticket 12.2](.scratch/03-garmin-sync/issues/12.2-unattended-sync-after-export-import.md)
-    for notifications and unattended runs.
+    completing the production ExportImport before registering unattended runs.
+11. [Configure email notifications](#failure-notifications), including the
+    required ntfy account token, and confirm a test email arrives.
+12. [Register the daily task](#register-the-daily-task). After its first scheduled
+    run, [read SyncStatus from a chat client](#confirm-the-last-successful-run-from-a-chat-client)
+    and record the task result and freshness in
+    [ticket 12.2](.scratch/03-garmin-sync/issues/12.2-unattended-sync-after-export-import.md).
+13. [Observe missed-start recovery](#register-the-daily-task) and a week of nightly
+    runs, using [SyncStatus](#confirm-the-last-successful-run-from-a-chat-client)
+    to record catch-up, failures, emails and the Watermark's position in ticket 12.2.
 
 Publication can use a separate clean checkout of pushed `main` while the home
 sync's setup changes remain uncommitted. Check that the hosted API's build
@@ -968,7 +1001,7 @@ Ask the connected chat client "when was my training data last synced?". The
 and every other response carries its own freshness time
 ([ADR 0002](docs/adr/0002-own-datastore-is-the-system-of-record.md)), so the
 agent can qualify an answer rather than reasoning confidently over a gap. That
-is the agent-facing signal; the push notification is the athlete-facing one.
+is the agent-facing signal; the email is the athlete-facing one.
 
 On the machine itself, `Get-ScheduledTaskInfo -TaskName 'Coach Garmin sync'`
 reports the last run time and its result, and the run prints how many days it

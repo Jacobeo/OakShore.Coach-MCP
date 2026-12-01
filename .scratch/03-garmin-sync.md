@@ -49,7 +49,7 @@ its answers rather than reasoning confidently over a gap.
 6. As the athlete, I want a manual run in the middle of the day to be harmless, so that I never have to think about whether it is safe.
 7. As the athlete, I want the sync to pause between requests, so that catching up never looks like scraping.
 8. As the athlete, I want the sync to stop immediately if Garmin rate-limits or challenges it, so that retrying does not extend a block.
-9. As the athlete, I want a notification on my phone when a sync fails permanently, so that I find out without checking logs.
+9. As the athlete, I want an email when a sync fails permanently, so that I find out without checking logs.
 10. As the athlete, I want transient network failures retried silently, so that I am not notified about problems that fixed themselves.
 11. As the athlete, I want the agent to know when it was last synced, so that it can tell me it might be missing recent sessions.
 12. As the athlete, I want my Garmin credentials to stay on my own machine, so that a cloud breach cannot expose them.
@@ -130,8 +130,9 @@ as optional. Per-set detail for historic Activities comes from parsing FIT set
 messages using Garmin's official .NET FIT SDK, which is why that dependency
 exists.
 
-**Failure notification.** A push notification from the home machine on final
-failure, using a free topic-based service. It must originate at home, not in
+**Failure notification.** An email from the home machine on final
+failure, using ntfy's authenticated email delivery to the athlete's verified
+primary address. It must originate at home, not in
 Azure, because Azure cannot distinguish a failed sync from a machine that is
 switched off. The agent-facing signal is separate: the freshness timestamp
 already carried by every response.

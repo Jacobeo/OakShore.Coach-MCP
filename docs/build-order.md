@@ -72,7 +72,7 @@ Python, on your PC, per [ADR 0005](./adr/0005-bounded-resumable-sync.md):
   in the same loop, one call per day, per
   [ADR 0012](./adr/0012-daily-form-is-one-training-status-call.md)
 - POSTs batches to the ingest endpoint. Never touches the database directly
-- ntfy notification on final failure
+- ntfy email notification on final failure
 - Windows Task Scheduler, daily, with "run as soon as possible after a missed
   start"
 

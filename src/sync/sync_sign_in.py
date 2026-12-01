@@ -83,6 +83,10 @@ def post_form(url: str, form: dict[str, str]) -> dict[str, Any]:
             code = None
         # The body can quote the refresh token back; only the error code is kept.
         raise TokenEndpointError(error.code, code, "" if code else "request refused") from None
+    except TimeoutError:
+        raise OSError("WorkOS token endpoint read timed out; the refresh response was not received") from None
+    except OSError as error:
+        raise OSError(f"WorkOS token endpoint network request failed ({type(error).__name__})") from None
 
 
 class SyncSignIn:
@@ -133,19 +137,13 @@ class SyncSignIn:
             issued = self._exchange(token_endpoint(self._authority),
                                     naming_resource(form, self._resource))
         except TokenEndpointError as refused:
-            # Only invalid_grant means the saved token itself is spent; every other
-            # answer is a fault, which retries and reads as a failure.
+            # Only invalid_grant means the saved token itself is spent.
             if refused.error_code != "invalid_grant":
                 raise
             raise SyncSignInRequired(
                 f"WorkOS no longer accepts the saved sign-in at {self._token_file},"
                 " so the interactive sign in is due") from None
-        # WorkOS retires the token just used, so the replacement is saved before the
-        # access token is handed out: losing it costs an interactive sign-in.
-        # Saved first, and only when one came back: WorkOS retires the token just used,
-        # so anything that could fail between its arrival and its write risks locking
-        # the machine out. A response carrying no replacement means the saved one still
-        # stands, which is not an error.
+        # Save a rotated refresh token before any later failure can lose it.
         if issued.get("refresh_token"):
             self._save_refresh_token(issued["refresh_token"])
         access_token = issued.get("access_token")

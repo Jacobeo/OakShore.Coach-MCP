@@ -17,6 +17,9 @@ Garmin; it only reads our own datastore.
 - Garmin credentials and the auth token file never leave the house.
 - A Garmin outage, block, or auth break degrades to **stale data**, not to a dead
   service.
+- SyncAlerts arrive by email through an authenticated ntfy account, so the
+  athlete receives them in their existing mail client. Sending happens at home;
+  Azure cannot distinguish a failed sync from a machine that is switched off.
 - The hosted server is stateless and read-only, which is exactly the shape that
   runs for free on scale-to-zero container hosting.
 - Every additional athlete needs their own home sync. This effectively rules out

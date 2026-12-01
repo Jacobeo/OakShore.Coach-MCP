@@ -3,12 +3,14 @@ import sys
 import tempfile
 import types
 import unittest
+from io import BytesIO
 from contextlib import contextmanager
 from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -110,6 +112,79 @@ def local_ingest_server(handler):
 
 
 class ActivitySyncTests(unittest.TestCase):
+    def test_ingest_retries_the_same_fixture_batch_without_fetching_garmin_again(self):
+        attempts, sleeps, tokens = [], [], []
+
+        def access_token():
+            tokens.append(True)
+            return f"fixture-token-{len(tokens)}"
+
+        def send(request, timeout):
+            attempts.append(request)
+            if len(attempts) == 1:
+                raise TimeoutError("The read operation timed out")
+            response = types.SimpleNamespace(status=200)
+            return unittest.mock.MagicMock(__enter__=lambda _: response, __exit__=lambda *args: None)
+
+        session = Session(Response(200, b"[]"), *daily_records(True))
+        with patch("sync_activities.build_opener", return_value=types.SimpleNamespace(open=send)), \
+                tempfile.TemporaryDirectory() as directory:
+            watermark = Watermark(Path(directory, "watermark.json"))
+            summary = run(DAY, DAY, END, 1, watermark, client(session, []),
+                          lambda batch: post_to_ingest("https://ingest.example/ingest", access_token,
+                                                       batch, sleep=sleeps.append))
+
+            self.assertEqual([], watermark.pending_days(DAY, DAY))
+        self.assertEqual((1, 0, 0), summary)
+        self.assertEqual(5, len(session.calls))
+        self.assertEqual(2, len(attempts))
+        self.assertEqual(attempts[0].data, attempts[1].data)
+        self.assertEqual("Bearer fixture-token-1", attempts[0].get_header("Authorization"))
+        self.assertEqual("Bearer fixture-token-2", attempts[1].get_header("Authorization"))
+        self.assertEqual([1], sleeps)
+
+    def test_ingest_retries_network_and_server_failures_with_a_bound(self):
+        for failure in (TimeoutError("The read operation timed out"), URLError("connection lost"),
+                        HTTPError("https://ingest.example/ingest", 503, "unavailable", {}, BytesIO())):
+            with self.subTest(failure=type(failure).__name__):
+                sleeps = []
+                opener = types.SimpleNamespace(open=unittest.mock.Mock(side_effect=failure))
+                with patch("sync_activities.build_opener", return_value=opener), \
+                        self.assertRaisesRegex(RuntimeError, "Ingest.*3 attempts"):
+                    post_to_ingest("https://ingest.example/ingest", lambda: "fixture-token", {}, sleep=sleeps.append)
+                self.assertEqual(3, opener.open.call_count)
+                self.assertEqual([1, 2], sleeps)
+
+    def test_ingest_auth_challenges_rate_limits_and_redirects_are_not_retried(self):
+        for status in (302, 400, 401, 403, 429):
+            with self.subTest(status=status):
+                sleeps = []
+                error = HTTPError("https://ingest.example/ingest", status, "refused", {}, BytesIO(b"refused"))
+                opener = types.SimpleNamespace(open=unittest.mock.Mock(side_effect=error))
+                with patch("sync_activities.build_opener", return_value=opener), \
+                        self.assertRaisesRegex(RuntimeError, str(status)):
+                    post_to_ingest("https://ingest.example/ingest", lambda: "fixture-token", {}, sleep=sleeps.append)
+                self.assertEqual(1, opener.open.call_count)
+                self.assertEqual([], sleeps)
+
+    def test_a_workos_timeout_is_not_retried_as_an_ingest_request(self):
+        opener = types.SimpleNamespace(open=unittest.mock.Mock())
+        token = unittest.mock.Mock(side_effect=TimeoutError("WorkOS timeout"))
+        with patch("sync_activities.build_opener", return_value=opener), self.assertRaisesRegex(TimeoutError, "WorkOS"):
+            post_to_ingest("https://ingest.example/ingest", token, {}, sleep=lambda _: None)
+        self.assertEqual(1, token.call_count)
+        opener.open.assert_not_called()
+
+    def test_a_garmin_read_timeout_identifies_the_service_after_its_retry_budget(self):
+        session = Session(*[TimeoutError("The read operation timed out") for _ in range(3)])
+        sleeps = []
+
+        with self.assertRaisesRegex(OSError, "Garmin.*3 attempts"):
+            sync_range(session, sleeps, start=DAY, end=DAY)
+
+        self.assertEqual(3, len(session.calls))
+        self.assertEqual([4.0, 1, 4.0, 2, 4.0], sleeps)
+
     def test_remote_http_ingest_is_rejected_before_obtaining_a_token(self):
         for url in ("http://coach.example/ingest", "http://192.168.1.2/ingest",
                     "http://127.0.0.1.example/ingest", "http://127.0.0.1@coach.example/ingest",

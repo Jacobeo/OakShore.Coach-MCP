@@ -248,8 +248,8 @@ The ExportArchive enters the store only as Backfills.
 _Avoid_: history sync, catch-up, initial load
 
 **SyncAlert**:
-One push notification about a run that gave up, sent from the home machine to the
-athlete's phone (ADR 0001). Three kinds, deliberately distinct: a failure, naming
+One email notification about a run that gave up, sent from the home machine to the
+athlete (ADR 0001). Three kinds, deliberately distinct: a failure, naming
 what stopped the run and when, and one for each sign-in that can fall due — Garmin's
 roughly annual interactive login and the SyncSignIn — each naming what the athlete
 must sit down and do, and where. A fault that healed on retry is none of them, and

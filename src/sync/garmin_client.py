@@ -112,9 +112,10 @@ def load_token_client(
                 client.client._refresh_di_token()
                 client.client.dump(str(location))
                 break
-            except OSError:
+            except OSError as error:
                 if attempt == 2:
-                    raise
+                    raise OSError(f"Garmin token refresh failed after 3 attempts"
+                                  f" ({type(error).__name__})") from None
             except Exception as error:
                 match = re.search(r"(?:failed: |HTTP )(\d{3})", str(error))
                 status = int(match.group(1)) if match else None
@@ -167,9 +168,10 @@ class GarminActivityClient:
                     "GET", url, headers=self._headers(), params=params,
                     timeout=30, allow_redirects=False,
                 )
-            except OSError:
+            except OSError as error:
                 if attempt + 1 == self._max_attempts:
-                    raise
+                    raise OSError(f"Garmin read failed after {self._max_attempts} attempts"
+                                  f" ({type(error).__name__})") from None
                 self._sleep(2 ** attempt)
                 continue
             status = response.status_code

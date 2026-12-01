@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 
@@ -17,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src" / "sync"))
 
 from sync_sign_in import (  # noqa: E402
-    SyncSignIn, SyncSignInRequired, TokenEndpointError, pkce_pair, sign_in)
+    SyncSignIn, SyncSignInRequired, TokenEndpointError, pkce_pair, post_form, sign_in)
 
 
 AUTHORITY = "https://proficient-steam-61-staging.authkit.app"
@@ -132,6 +133,14 @@ class CredentialTests(unittest.TestCase):
 
         with self.assertRaises(TokenEndpointError):
             self.credential(exchange).access_token()
+
+    def test_a_token_endpoint_timeout_identifies_workos_and_preserves_the_saved_sign_in(self):
+        with patch("sync_sign_in.urlopen", side_effect=TimeoutError("The read operation timed out")) as request, \
+                self.assertRaisesRegex(OSError, "WorkOS.*timed out"):
+            self.credential(post_form).access_token()
+
+        self.assertEqual(1, request.call_count)
+        self.assertEqual("rt_first", json.loads(self.token_file.read_text(encoding="utf-8"))["refreshToken"])
 
     def test_a_machine_that_has_never_signed_in_asks_for_the_interactive_sign_in(self):
         self.token_file.unlink()
