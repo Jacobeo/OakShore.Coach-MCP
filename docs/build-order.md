@@ -94,48 +94,84 @@ thousands of calls.
 **Done when** your full history is queryable and activity counts reconcile
 against Garmin Connect.
 
-## Step 5 — Macrocycle and Mesocycles
+## Step 5 — Macrocycle creation through a Skill
 
-- `set_macrocycle`: the model parses prose into structure and posts it. The server
-  never calls a model
-- `get_macrocycle`: Macrocycle, Mesocycles, and which Mesocycle today falls in
-- The Macrocycle captures the AthleteProfile Goals in priority order when it is
-  saved. Its end date is their shared date; later profile edits do not silently
-  retarget it
-- Structure Macrocycle and Mesocycle dates, plus dated WeekOutlines with modality
-  allocations. Keep adaptation, progression and recovery intent in prose;
-  Mesocycle lengths remain flexible
-- `Constraint` support on the profile, with expiry
+**Risk retired:** initial structure must come from an interview that establishes
+Goals and a realistic starting point, with weekly detail left to later coaching.
 
-**Done when** your six-month Macrocycle is loaded by pasting it, and the agent can
-state which Mesocycle and WeekOutline you are in, including any recovery intent.
+- Deliver a reusable ChatGPT Skill for creating each new Macrocycle. Confirm
+  stored AthleteProfile facts, prioritized Goals, start date and shared deadline
+  through the interview before designing the Mesocycles
+- Provide the read dependencies here: `get_training_summary(from, to)` for
+  recorded training and strength detail, and `get_current_form` for TrainingLoad,
+  VO2max and sleep. Each response carries freshness. Current-form interpretation
+  follows [ADR 0009](./adr/0009-trainingload-has-two-axes.md),
+  [ADR 0011](./adr/0011-this-watch-records-no-hrv.md) and
+  [ADR 0012](./adr/0012-daily-form-is-one-training-status-call.md)
+- Read the existing profile, expiring Constraints, Macrocycles and sync status.
+  Interview the athlete about fitness and recent training when history is missing
+  or stale; missing records do not establish that no training happened
+- Save nothing, including AthleteProfile changes, until the interview is complete
+  and the athlete approves the full suggestion
+- `set_macrocycle`: accept the client-authored Macrocycle and dated Mesocycle
+  outlines. Keep adaptation and broad progression and recovery intent in prose.
+  Internal Mesocycle boundaries follow Monday–Sunday weeks, with shorter first or
+  last weeks where dates require them. Roughly three to six weeks is guidance
+- `get_macrocycle`: distinguish current, future and historical Macrocycles;
+  locate the current Mesocycle and report when its week has no WeekOutline
+- Capture the ordered Goal snapshot and shared deadline as the planned end date.
+  Later profile edits do not silently retarget a saved Macrocycle
+- Ask whether an existing Macrocycle continues while a later one is created, or
+  stops on an agreed date for a replacement. Preserve original intent and the
+  early stop in history; only one Macrocycle is in effect for any date
 
-## Step 6 — Looking back
+**Done when** a real ChatGPT Skill interview creates an approved Macrocycle and
+dated Mesocycle outlines, and readback locates the Mesocycle with no upfront
+WeekOutlines or ScheduledWorkouts. An interrupted or unapproved interview writes
+nothing. Creation also works from an interviewed starting point without recent
+history, and supports both a later Macrocycle and an agreed early replacement.
 
-- `get_training_summary(from, to)`: counts by modality, volume, strength detail,
-  Adherence
-- `get_current_form`: TrainingLoad (weekly load against its tunnel), VO2max,
-  sleep. No HRV, TrainingReadiness or ACWR: this athlete's watch produces none
-  ([ADR 0011](./adr/0011-this-watch-records-no-hrv.md),
-  [ADR 0012](./adr/0012-daily-form-is-one-training-status-call.md))
-- Every response carries its own data freshness
+## Step 6 — Weekly prescription and revision
+
+- Weekly coaching creates the WeekOutline and Microcycle together using the
+  Mesocycle's intent, recent Activities, current form and active Constraints.
+  This is separate from the initial creation Skill
+- `prescribe`: accept client-authored weekly intent and ScheduledWorkouts. The
+  server validates and stores them; it never calls a model. An ordinary request
+  to prescribe the week writes directly
+- `get_scheduled_workouts(from, to)`: return current prescribed work and
+  distinguish an agreed recovery day from a day that has not been prescribed
+- A new Constraint can re-prescribe the remaining days. Preserve past weekly
+  intent and prescriptions
+- Coaching can proactively propose revised future Mesocycles after significant
+  disruption; save structural changes after agreement
+- An approved replacement Macrocycle retires the old remaining WeekOutlines and
+  ScheduledWorkouts from current use, retaining their details as history. Apply
+  that retirement together with the replacement
+
+**Done when** a weekly conversation creates the WeekOutline and Microcycle, and
+"I took a knock and only have two evenings" produces revised remaining work that
+serves the Mesocycle's intent. An agreed structural revision preserves past work,
+and an early replacement leaves no old future prescriptions in current use.
+
+## Step 7 — Looking back and assessing Adherence
+
+- Extend `get_training_summary(from, to)` with completion Adherence against
+  ScheduledWorkouts, or an agreed WeekOutline's allocation where no
+  ScheduledWorkouts exist
+- Where neither exists, return recorded training and state that no Adherence
+  baseline exists. Separate such periods within mixed ranges; do not score them
+  as zero or infer counts from Mesocycle prose
+- Preserve historical comparisons through later revisions and replacements.
+  Retired future work does not provide a baseline after its Macrocycle stops
+- Qualify completion when synced Activities do not cover the period. After a
+  prolonged gap, discuss recent training and the remaining direction before
+  prescribing the current week
 
 **Done when** the agent answers "how much have I actually trained this month,
-and how does it compare to the plan" without you checking it by hand.
-
-## Step 7 — Looking forward
-
-The use case that started the project.
-
-- `prescribe(from, to, constraints?)`: writes ScheduledWorkouts into the store;
-  a prescribed week is a Microcycle with work and recovery distributed to serve
-  its WeekOutline
-- `get_scheduled_workouts(from, to)`
-- Revision: a new Constraint re-prescribes the remaining days
-
-**Done when** a Sunday evening conversation produces next week's sessions, and
-"I took a knock and only have two evenings" produces a sensible rewrite that
-preserves the Mesocycle's intent.
+and how does it compare to what we agreed" across prescribed, outline-only and
+unplanned periods, explains data gaps, and retains the same historical Adherence
+after a later structural revision.
 
 ## Step 8 — Write back to Garmin
 

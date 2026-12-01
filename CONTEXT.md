@@ -123,18 +123,21 @@ _Avoid_: macrocycle, program, schedule, training block
 
 **Macrocycle**:
 The long-range training structure serving an ordered snapshot of Goals, highest
-priority first: a date range and an ordered series of Mesocycles. Its length
-follows their shared deadline rather than a calendar year.
+priority first: a planned date range and ordered Mesocycles whose horizon follows
+the Goals' shared deadline. It can stop early, retaining its original intent and
+the date it stopped.
 _Avoid_: program, plan, training plan, season
 
 **Mesocycle**:
 A focused training period within a Macrocycle, with a date range, intended
-adaptation, and ordered WeekOutlines that shape progression and recovery.
+adaptation, and broad progression and recovery intent. Its weekly detail is
+expressed in WeekOutlines.
 _Avoid_: phase, block, month, cycle
 
 **WeekOutline**:
-One dated week's intended modality allocation and progression or recovery focus
-within a Mesocycle, before its ScheduledWorkouts are prescribed.
+One dated week's agreed modality allocation and progression or recovery focus
+within a Mesocycle, established during weekly coaching before its ScheduledWorkouts
+are prescribed.
 _Avoid_: microcycle, weekly schedule
 
 **Microcycle**:
@@ -185,9 +188,9 @@ change of scheme steps the estimate without the strength changing.
 _Avoid_: 1RM, e1RM, one-rep max, PR
 
 **Adherence**:
-The degree to which the Activities in a date range match what was prescribed for
-that range: measured against ScheduledWorkouts where they exist, and against the
-WeekOutline's modality allocation where they do not.
+The degree to which Activities match the work agreed for a date range, using
+ScheduledWorkouts or, where none exist, the WeekOutline's modality allocation.
+A period with neither has no Adherence baseline.
 _Avoid_: compliance, plan vs actual, completion
 
 ### Daily wellness
