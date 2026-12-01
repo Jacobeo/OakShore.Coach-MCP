@@ -14,5 +14,6 @@
     <EmbeddedResource Include="Migrations/0009_DailyWellness.sql" />
     <EmbeddedResource Include="Migrations/0010_DailyForm.sql" />
     <EmbeddedResource Include="Migrations/0011_ExerciseSetSource.sql" />
+    <EmbeddedResource Include="Migrations/0012_ActivityProvenance.sql" />
   </ItemGroup>
 </Project>

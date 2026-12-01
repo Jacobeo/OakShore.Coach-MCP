@@ -97,6 +97,12 @@ revision it is measured against and the date those boundaries were observed —
 which is not a claim that they were the boundaries in force when it happened.
 _Avoid_: zone summary, intensity breakdown, cardio summary
 
+**TrainingSummary**:
+Recorded Activity totals by modality for an inclusive UTC date range, with
+Cardio time by observed SportProfile revision, per-Activity StrengthDetail
+figures, and ActivityRange sync coverage. Coverage describes delivered syncs.
+A Backfill supplies records without establishing sync coverage.
+
 ### Prescribed training
 
 **Workout**:

@@ -12,6 +12,191 @@ namespace OakShore.Coach.Api.Tests;
 public sealed class ProfileTests(DatabaseFixture database) : IClassFixture<DatabaseFixture>
 {
     [Fact]
+    public async Task Training_summary_distinguishes_empty_sync_from_an_uncovered_period()
+    {
+        var clock = new MutableClock(DateTimeOffset.Parse("2026-10-01T10:00:00Z"));
+        await using var host = new CoachHost(database) { Clock = clock };
+        using var client = AthleteClient(host);
+        using var posted = await client.PostAsJsonAsync("/ingest", new
+        {
+            version = 2,
+            activityRange = new { fromDate = "2026-09-02", toDate = "2026-09-03" },
+            activities = Array.Empty<object>()
+        });
+        Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+
+        var summary = await CallTool(client, "get_training_summary", new { from = "2026-09-01", to = "2026-09-03" });
+        var coverage = summary.GetProperty("coverage");
+        Assert.Equal(1, coverage.GetProperty("unsyncedDays").GetInt32());
+        var synced = Assert.Single(coverage.GetProperty("syncedRanges").EnumerateArray());
+        Assert.Equal("2026-09-02", synced.GetProperty("from").GetString());
+        Assert.Equal("2026-09-03", synced.GetProperty("to").GetString());
+        Assert.Equal(clock.GetUtcNow(), summary.GetProperty("lastSyncedAt").GetDateTimeOffset());
+        Assert.All(summary.GetProperty("modalities").EnumerateArray(),
+            modality => Assert.Equal(0, modality.GetProperty("activityCount").GetInt32()));
+    }
+
+    [Theory]
+    [InlineData("2026-02-29", "2026-03-01")]
+    [InlineData("2026-03-02", "2026-03-01")]
+    [InlineData("2026-3-01", "2026-03-01")]
+    public async Task Training_summary_rejects_invalid_dates(string from, string to)
+    {
+        await using var host = new CoachHost(database);
+        using var client = AthleteClient(host);
+        var response = await Rpc(client, "tools/call", new { name = "get_training_summary", arguments = new { from, to } });
+        var result = response.GetProperty("result");
+        Assert.True(result.GetProperty("isError").GetBoolean());
+        Assert.Empty(result.GetProperty("content").EnumerateArray());
+        Assert.Contains("YYYY-MM-DD", result.GetProperty("structuredContent").GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Training_summary_aggregates_Activities_and_keeps_zone_observations_and_StrengthDetail_in_context()
+    {
+        var clock = new MutableClock(DateTimeOffset.Parse("2026-10-01T10:00:00Z"));
+        await using var host = new CoachHost(database) { Clock = clock };
+        using var client = AthleteClient(host, "training-summary-owner");
+        var firstProfile = new SportProfileInput("DEFAULT", "HR_RESERVE", 50, 180, null,
+            [new(1, 100), new(2, 120)]);
+        var firstBatch = new
+        {
+            version = 2,
+            activityRange = new { fromDate = "2026-09-01", toDate = "2026-09-02" },
+            sportProfiles = new[] { firstProfile },
+            activities = new object[]
+            {
+                new { activityId = 1, startTimeUtc = "2026-09-01T00:00:00Z", typeKey = "running",
+                    durationSeconds = 600, distanceMeters = 2000, timeInHeartRateZones = new[] { new TimeInHeartRateZoneInput(1, 0) } },
+                new { activityId = 2, startTimeUtc = "2026-09-01T12:00:00Z", typeKey = "unknown_cardio",
+                    durationSeconds = 300 },
+                new { activityId = 3, startTimeUtc = "2026-09-02T23:59:59.9999999Z", typeKey = "strength_training",
+                    durationSeconds = 900, exerciseSets = new[]
+                    {
+                        new { setType = "ACTIVE", repetitions = 4, weightKg = 25 },
+                        new { setType = "ACTIVE", repetitions = 0, weightKg = 60 },
+                        new { setType = "REST", repetitions = 0, weightKg = 0 }
+                    } },
+                new { activityId = 4, startTimeUtc = "2026-09-02T12:00:00Z", typeKey = "running",
+                    durationSeconds = 100, distanceMeters = 400, timeInHeartRateZones = new[] { new TimeInHeartRateZoneInput(1, 75) } }
+            }
+        };
+        using var first = await client.PostAsJsonAsync("/ingest", firstBatch);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        var secondObservedAt = DateTimeOffset.Parse("2026-10-02T10:00:00Z");
+        clock.Set(secondObservedAt);
+        using var second = await client.PostAsJsonAsync("/ingest", new
+        {
+            version = 2,
+            activityRange = new { fromDate = "2026-09-03", toDate = "2026-09-04" },
+            sportProfiles = new[] { firstProfile with { HeartRateZones = [new(1, 105), new(2, 125)] } },
+            activities = new[]
+            {
+                new { activityId = 5, startTimeUtc = "2026-09-03T08:00:00Z", typeKey = "running",
+                    durationSeconds = 400, distanceMeters = 1000, timeInHeartRateZones = new[] { new TimeInHeartRateZoneInput(2, 150) } },
+                new { activityId = 6, startTimeUtc = "2026-09-04T00:00:00Z", typeKey = "running",
+                    durationSeconds = 200, distanceMeters = 500, timeInHeartRateZones = new[] { new TimeInHeartRateZoneInput(2, 50) } }
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+
+        var summary = await CallTool(client, "get_training_summary", new { from = "2026-09-01", to = "2026-09-03" });
+        Assert.Equal(secondObservedAt, summary.GetProperty("lastSyncedAt").GetDateTimeOffset());
+        var cardio = summary.GetProperty("modalities")[0];
+        Assert.Equal("Cardio", cardio.GetProperty("modality").GetString());
+        Assert.Equal(4, cardio.GetProperty("activityCount").GetInt32());
+        Assert.Equal(1400, cardio.GetProperty("durationSeconds").GetDouble());
+        Assert.Equal(3400, cardio.GetProperty("distanceMeters").GetDouble());
+        Assert.Equal(3, cardio.GetProperty("activitiesWithDistance").GetInt32());
+        Assert.Equal(JsonValueKind.Null, summary.GetProperty("modalities")[1].GetProperty("distanceMeters").ValueKind);
+        var intensity = summary.GetProperty("cardioIntensity");
+        Assert.Equal(1, intensity.GetProperty("activitiesWithoutZoneTimes").GetInt32());
+        var profiles = intensity.GetProperty("sportProfiles");
+        Assert.Equal(2, profiles.GetArrayLength());
+        Assert.Equal(1, profiles[0].GetProperty("revision").GetInt32());
+        Assert.Equal(DateTimeOffset.Parse("2026-10-01T10:00:00Z"), profiles[0].GetProperty("boundariesObservedAt").GetDateTimeOffset());
+        var firstTotals = profiles[0].GetProperty("heartRateZoneTotals");
+        Assert.Equal(75, firstTotals[0].GetProperty("seconds").GetDouble());
+        Assert.Equal(2, firstTotals[0].GetProperty("observedActivities").GetInt32());
+        Assert.Equal(JsonValueKind.Null, firstTotals[1].GetProperty("seconds").ValueKind);
+        Assert.Equal(2, firstTotals[1].GetProperty("missingActivities").GetInt32());
+        Assert.Equal(2, profiles[1].GetProperty("revision").GetInt32());
+        Assert.Equal(secondObservedAt, profiles[1].GetProperty("boundariesObservedAt").GetDateTimeOffset());
+        Assert.Equal(150, profiles[1].GetProperty("heartRateZoneTotals")[1].GetProperty("seconds").GetDouble());
+        var strength = Assert.Single(summary.GetProperty("strength").GetProperty("activityDetails").EnumerateArray());
+        Assert.Equal(3, strength.GetProperty("activityId").GetInt64());
+        Assert.Equal(1, strength.GetProperty("workingExerciseSets").GetInt32());
+        Assert.Equal(1, strength.GetProperty("cancelledExerciseSets").GetInt32());
+        Assert.Equal(100, strength.GetProperty("volumeKg").GetDecimal());
+        var covered = Assert.Single(summary.GetProperty("coverage").GetProperty("syncedRanges").EnumerateArray());
+        Assert.Equal("2026-09-03", covered.GetProperty("to").GetString());
+        Assert.Equal(DateTimeOffset.Parse("2026-10-01T10:00:00Z"), covered.GetProperty("earliestDeliveryAt").GetDateTimeOffset());
+        Assert.Equal(secondObservedAt, covered.GetProperty("latestDeliveryAt").GetDateTimeOffset());
+        Assert.Equal(0, summary.GetProperty("coverage").GetProperty("unsyncedDays").GetInt32());
+
+        using var other = AthleteClient(host, "Training-summary-owner");
+        var isolated = await CallTool(other, "get_training_summary",
+            new { from = "2026-09-01", to = "2026-09-03", userId = "training-summary-owner" });
+        Assert.All(isolated.GetProperty("modalities").EnumerateArray(),
+            modality => Assert.Equal(0, modality.GetProperty("activityCount").GetInt32()));
+        Assert.Empty(isolated.GetProperty("cardioIntensity").GetProperty("sportProfiles").EnumerateArray());
+        Assert.Equal(3, isolated.GetProperty("coverage").GetProperty("unsyncedDays").GetInt32());
+        Assert.Equal(JsonValueKind.Null, isolated.GetProperty("lastSyncedAt").ValueKind);
+    }
+
+    [Fact]
+    public async Task Training_summary_stays_compact_for_recent_and_backfilled_history()
+    {
+        await using var host = new CoachHost(database);
+        using var client = AthleteClient(host);
+        var beginning = new DateOnly(2024, 1, 1);
+        for (var period = 0; period < 9; period++)
+        {
+            var start = beginning.AddDays(period * 90);
+            using var posted = await client.PostAsJsonAsync("/ingest", new
+            {
+                version = 2,
+                backfill = period < 8,
+                sportProfiles = period == 8 ? FixtureSportProfiles() : null,
+                activityRange = new { fromDate = start.ToString("yyyy-MM-dd"), toDate = start.AddDays(89).ToString("yyyy-MM-dd") },
+                activities = Enumerable.Range(0, 60).Select(index => new
+                {
+                    activityId = period * 60 + index + 1,
+                    startTimeUtc = start.AddDays(index * 3 / 2).ToString("yyyy-MM-dd") + "T12:00:00Z",
+                    typeKey = index % 2 == 0 ? "strength_training" : "running",
+                    durationSeconds = 1800,
+                    timeInHeartRateZones = period == 8 && index % 2 == 1
+                        ? new[] { new TimeInHeartRateZoneInput(1, 200), new TimeInHeartRateZoneInput(2, 600) }
+                        : null,
+                    exerciseSets = index % 2 == 0
+                        ? new[] { new { setType = "ACTIVE", repetitions = 5, weightKg = 40 } }
+                        : null
+                }).ToArray()
+            });
+            Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+        }
+
+        var recent = await CallTool(client, "get_training_summary", new { from = "2025-12-21", to = "2026-03-20" });
+        var history = await CallTool(client, "get_training_summary", new { from = "2024-01-01", to = "2025-12-20" });
+        Assert.Equal(30, recent.GetProperty("strength").GetProperty("activitiesWithStrengthDetail").GetInt32());
+        Assert.Equal(240, history.GetProperty("strength").GetProperty("activitiesWithStrengthDetail").GetInt32());
+        Assert.Equal(220, history.GetProperty("strength").GetProperty("omittedActivityDetails").GetInt32());
+        Assert.Equal(480, history.GetProperty("coverage").GetProperty("backfillActivities").GetInt32());
+        Assert.Equal(720, history.GetProperty("coverage").GetProperty("unsyncedDays").GetInt32());
+        var backfilled = history.GetProperty("coverage").GetProperty("backfillOutsideSyncedRanges");
+        Assert.Equal("2024-01-01", backfilled.GetProperty("firstRecordedDate").GetString());
+        Assert.Equal("2025-12-19", backfilled.GetProperty("lastRecordedDate").GetString());
+        Assert.Equal(480, backfilled.GetProperty("recordedDays").GetInt32());
+        Assert.Empty(history.GetProperty("coverage").GetProperty("syncedRanges").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, history.GetProperty("lastSyncedAt").ValueKind);
+        Assert.NotEmpty(recent.GetProperty("cardioIntensity").GetProperty("sportProfiles").EnumerateArray());
+        Assert.Equal(0, recent.GetProperty("coverage").GetProperty("unsyncedDays").GetInt32());
+        Assert.All(new[] { recent, history }, summary =>
+            Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(summary.GetRawText()), 1, 8192));
+    }
+
+    [Fact]
     public async Task Mcp_requires_authentication()
     {
         await using var host = new CoachHost(database);
@@ -159,7 +344,10 @@ public sealed class ProfileTests(DatabaseFixture database) : IClassFixture<Datab
         Assert.Equal("2025-11-25", initialized.GetProperty("result").GetProperty("protocolVersion").GetString());
         var discovery = await Rpc(client, "tools/list", new { });
         var tools = discovery.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-        Assert.Equal(3, tools.Length);
+        Assert.Equal(4, tools.Length);
+        var trainingSummary = Assert.Single(tools, tool => tool.GetProperty("name").GetString() == "get_training_summary");
+        Assert.True(trainingSummary.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
+        Assert.False(trainingSummary.GetProperty("annotations").GetProperty("openWorldHint").GetBoolean());
         var read = Assert.Single(tools, tool => tool.GetProperty("name").GetString() == "get_athlete_profile");
         var update = Assert.Single(tools, tool => tool.GetProperty("name").GetString() == "update_athlete_profile");
         var syncStatus = Assert.Single(tools, tool => tool.GetProperty("name").GetString() == "get_sync_status");

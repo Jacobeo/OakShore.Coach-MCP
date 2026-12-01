@@ -7,8 +7,44 @@ using ModelContextProtocol.Server;
 namespace OakShore.Coach.Api;
 
 [McpServerToolType]
-public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStatusService syncStatus, IHttpContextAccessor context)
+public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStatusService syncStatus,
+    TrainingSummaryService trainingSummary, IHttpContextAccessor context)
 {
+    [McpServerTool(Name = "get_training_summary", ReadOnly = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(TrainingSummary))]
+    [Description("Read recorded Activity totals by modality, stored Cardio times by SportProfile revision, up to 20 recent Activity strength details, and sync coverage for an inclusive date range. Activity dates use UTC. Coverage describes delivered ActivityRanges. SportProfile observation times describe when boundaries were observed.")]
+    public async Task<CallToolResult> GetTrainingSummary(
+        [Description("First date, inclusive, in UTC as YYYY-MM-DD.")] string from,
+        [Description("Last date, inclusive, in UTC as YYYY-MM-DD.")] string to,
+        CancellationToken cancellationToken)
+    {
+        (DateOnly From, DateOnly To) dates;
+        try
+        {
+            dates = new ActivityRange(from, to).Validate();
+        }
+        catch (ArgumentException)
+        {
+            return new CallToolResult
+            {
+                IsError = true,
+                Content = [],
+                StructuredContent = JsonSerializer.SerializeToElement(new
+                {
+                    error = "Use YYYY-MM-DD dates with from no later than to.",
+                    lastSyncedAt = (DateTimeOffset?)null
+                })
+            };
+        }
+        var userId = context.HttpContext!.User.FindFirst("sub")!.Value;
+        var response = await trainingSummary.GetAsync(userId, dates.From, dates.To, cancellationToken);
+        return new CallToolResult
+        {
+            Content = [],
+            StructuredContent = JsonSerializer.SerializeToElement(response, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        };
+    }
+
     [McpServerTool(Name = "get_sync_status", ReadOnly = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(SyncStatusResponse))]
     [Description("Read stored record counts, last sync times, the most recent Activity summary including its stored ExerciseSets or HeartRateZone times, and which kinds of daily record the latest synced day holds.")]

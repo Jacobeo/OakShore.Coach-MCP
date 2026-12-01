@@ -132,7 +132,8 @@ public sealed class AthleteProfileStore(IConfiguration configuration) : DbContex
             "OakShore.Coach.Infrastructure.Migrations.0008_HeartRateZones.sql",
             "OakShore.Coach.Infrastructure.Migrations.0009_DailyWellness.sql",
             "OakShore.Coach.Infrastructure.Migrations.0010_DailyForm.sql",
-            "OakShore.Coach.Infrastructure.Migrations.0011_ExerciseSetSource.sql"
+            "OakShore.Coach.Infrastructure.Migrations.0011_ExerciseSetSource.sql",
+            "OakShore.Coach.Infrastructure.Migrations.0012_ActivityProvenance.sql"
         })
         {
             await using var stream = typeof(AthleteProfileStore).Assembly.GetManifestResourceStream(resource)
@@ -180,6 +181,8 @@ internal sealed class ActivityRow
     public string? ActivityName { get; set; }
     public string? SportProfileName { get; set; }
     public int? SportProfileRevision { get; set; }
+    public bool? Backfill { get; set; }
+    public DateTimeOffset? LastSyncedAt { get; set; }
 }
 
 internal sealed class ExerciseSetRow

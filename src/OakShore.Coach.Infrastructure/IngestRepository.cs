@@ -41,6 +41,8 @@ public sealed class IngestRepository(AthleteProfileStore store, AthleteProfileRe
             }
             if (row.TypeKey != activity.TypeKey)
                 retyped.Add(activity.ActivityId);
+            row.Backfill = backfill;
+            row.LastSyncedAt = backfill ? null : lastSyncedAt;
             row.StartTimeUtc = activity.StartTimeUtc;
             row.TypeKey = activity.TypeKey;
             row.DurationSeconds = activity.DurationSeconds;
