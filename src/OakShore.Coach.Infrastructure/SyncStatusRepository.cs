@@ -64,13 +64,14 @@ public sealed class SyncStatusRepository(AthleteProfileStore store) : ISyncStatu
             .Where(row => row.UserId == userId)
             .Select(row => (DateTimeOffset?)row.LastSyncedAt)
             .MaxAsync(cancellationToken);
-        var wellnessBatches = store.IngestBatches.AsNoTracking().Where(row => row.UserId == userId && row.Version >= 3);
+        var wellnessBatches = store.IngestBatches.AsNoTracking()
+            .Where(row => row.UserId == userId && row.Version >= IngestBatch.FirstWellnessVersion);
         var wellnessLastSyncedAt = await wellnessBatches.Select(row => (DateTimeOffset?)row.LastSyncedAt).MaxAsync(cancellationToken);
         var latestWellnessDate = await wellnessBatches.Select(row => (DateOnly?)row.ToDate).MaxAsync(cancellationToken);
         var sleepNightCount = await store.SleepNights.AsNoTracking().CountAsync(row => row.UserId == userId, cancellationToken);
         var dailySummaryCount = await store.DailySummaries.AsNoTracking().CountAsync(row => row.UserId == userId, cancellationToken);
         var dailyFormLastSyncedAt = await store.IngestBatches.AsNoTracking()
-            .Where(row => row.UserId == userId && row.Version >= 4)
+            .Where(row => row.UserId == userId && row.Version >= IngestBatch.FirstDailyFormVersion)
             .Select(row => (DateTimeOffset?)row.LastSyncedAt).MaxAsync(cancellationToken);
         var trainingLoadCount = await store.TrainingLoads.AsNoTracking().CountAsync(row => row.UserId == userId, cancellationToken);
         var vo2maxEstimateCount = await store.VO2maxEstimates.AsNoTracking().CountAsync(row => row.UserId == userId, cancellationToken);

@@ -171,6 +171,10 @@ _Avoid_: user, settings, preferences, context
 
 ### Form and load
 
+**CurrentForm**:
+The athlete's recent TrainingLoad, SleepNight durations and VO2max trends,
+with observation dates and qualifications for gaps in the evidence.
+
 **TrainingLoad**:
 The accumulated cost of recent Activities, carried on two axes because no single
 instrument sees both: a systemic axis measured from heart rate, and a strength

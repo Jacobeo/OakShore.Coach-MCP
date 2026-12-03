@@ -372,7 +372,7 @@ public sealed partial class ProfileTests(DatabaseFixture database) : IClassFixtu
         Assert.Equal("2025-11-25", initialized.GetProperty("result").GetProperty("protocolVersion").GetString());
         var discovery = await Rpc(client, "tools/list", new { });
         var tools = discovery.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-        Assert.Equal(4, tools.Length);
+        Assert.Equal(5, tools.Length);
         var trainingSummary = Assert.Single(tools, tool => tool.GetProperty("name").GetString() == "get_training_summary");
         Assert.True(trainingSummary.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
         Assert.False(trainingSummary.GetProperty("annotations").GetProperty("openWorldHint").GetBoolean());

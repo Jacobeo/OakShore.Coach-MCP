@@ -69,6 +69,8 @@ public partial class Program
         builder.Services.AddScoped<SyncStatusService>();
         builder.Services.AddScoped<ITrainingSummaryRepository, TrainingSummaryRepository>();
         builder.Services.AddScoped<TrainingSummaryService>();
+        builder.Services.AddScoped<ICurrentFormRepository, CurrentFormRepository>();
+        builder.Services.AddScoped<CurrentFormService>();
         builder.Services.AddHttpClient("Ingest", (services, client) =>
         {
             client.BaseAddress = new Uri(builder.Configuration["Ingest:BaseUrl"] ?? publicUrl);

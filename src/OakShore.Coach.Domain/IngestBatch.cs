@@ -14,7 +14,11 @@ public sealed record IngestBatch(
     IReadOnlyList<DailySummaryInput?>? DailySummaries = null,
     IReadOnlyList<TrainingLoadInput?>? TrainingLoads = null,
     IReadOnlyList<VO2maxInput?>? VO2maxEstimates = null,
-    bool Backfill = false);
+    bool Backfill = false)
+{
+    public const int FirstWellnessVersion = 3;
+    public const int FirstDailyFormVersion = 4;
+}
 
 public interface IIngestRepository
 {
@@ -32,7 +36,7 @@ public sealed class IngestService(
 {
     public async Task<object> IngestAsync(string userId, IngestBatch batch, CancellationToken cancellationToken)
     {
-        if (batch.Version is not (1 or 2 or 3 or 4))
+        if (batch.Version is not (1 or 2 or IngestBatch.FirstWellnessVersion or IngestBatch.FirstDailyFormVersion))
             throw new ArgumentException("Only ingest versions 1, 2, 3 and 4 are supported.");
         var now = clock.GetUtcNow();
         if (batch.Version == 1)
@@ -52,18 +56,18 @@ public sealed class IngestService(
             || batch.AthleteProfiles is { Count: > 100 })
             throw new ArgumentException("Versions 2 to 4 require an ActivityRange and 0 to 5000 Activities, with at most 100 AthleteProfile changes.");
         // AthleteProfile changes, SportProfiles and daily form each carry a sync time of their own.
-        if (batch.Backfill && (batch.Version == 4 || batch.AthleteProfiles is not null || batch.SportProfiles is not null))
+        if (batch.Backfill && (batch.Version >= IngestBatch.FirstDailyFormVersion || batch.AthleteProfiles is not null || batch.SportProfiles is not null))
             throw new ArgumentException("A backfill carries Activities, SleepNights and DailySummaries only, in version 2 or 3.");
         var (from, to) = batch.ActivityRange.Validate();
         IReadOnlyList<SleepNight> sleepNights = [];
         IReadOnlyList<DailySummary> dailySummaries = [];
         IReadOnlyList<TrainingLoad> trainingLoads = [];
         IReadOnlyList<VO2max> vo2maxEstimates = [];
-        if (batch.Version == 2 && (batch.SleepNights is not null || batch.DailySummaries is not null))
+        if (batch.Version < IngestBatch.FirstWellnessVersion && (batch.SleepNights is not null || batch.DailySummaries is not null))
             throw new ArgumentException("Version 2 carries no SleepNights or DailySummaries; version 3 does.");
-        if (batch.Version < 4 && (batch.TrainingLoads is not null || batch.VO2maxEstimates is not null))
+        if (batch.Version < IngestBatch.FirstDailyFormVersion && (batch.TrainingLoads is not null || batch.VO2maxEstimates is not null))
             throw new ArgumentException("Versions 2 and 3 carry no TrainingLoads or VO2max estimates; version 4 does.");
-        if (batch.Version >= 3)
+        if (batch.Version >= IngestBatch.FirstWellnessVersion)
         {
             // Versions 3 and 4 state that every date in their range was synced, so both lists
             // are required and an empty one records a day Garmin held nothing for.
@@ -77,7 +81,7 @@ public sealed class IngestService(
                 || dailySummaries.DistinctBy(summary => summary.CalendarDate).Count() != dailySummaries.Count)
                 throw new ArgumentException("SleepNights and DailySummaries in one batch name each calendarDate once.");
         }
-        if (batch.Version == 4)
+        if (batch.Version >= IngestBatch.FirstDailyFormVersion)
         {
             // Version 4 states that every date in its range was synced for daily form as well.
             if (batch.TrainingLoads is not { Count: <= 1000 } || batch.VO2maxEstimates is not { Count: <= 1000 })

@@ -8,8 +8,22 @@ namespace OakShore.Coach.Api;
 
 [McpServerToolType]
 public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStatusService syncStatus,
-    TrainingSummaryService trainingSummary, IHttpContextAccessor context)
+    TrainingSummaryService trainingSummary, CurrentFormService currentForm, IHttpContextAccessor context)
 {
+    [McpServerTool(Name = "get_current_form", ReadOnly = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(CurrentForm))]
+    [Description("Read stored current form with observation dates, evidence coverage and sync freshness. Garmin's weekly TrainingLoad against its tunnel describes load progression. Strength TrainingLoad counts working ExerciseSets. Sleep duration is an upper bound on a fragmented night. Garmin's dated six-week VO2max trend can be flat during strength-focused Mesocycles. Ranges include the current UTC date.")]
+    public async Task<CallToolResult> GetCurrentForm(CancellationToken cancellationToken)
+    {
+        var userId = context.HttpContext!.User.FindFirst("sub")!.Value;
+        var response = await currentForm.GetAsync(userId, cancellationToken);
+        return new CallToolResult
+        {
+            Content = [],
+            StructuredContent = JsonSerializer.SerializeToElement(response, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        };
+    }
+
     [McpServerTool(Name = "get_training_summary", ReadOnly = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(TrainingSummary))]
     [Description("Read recorded Activity totals by modality, Cardio times by SportProfile revision, up to 20 recent Activity strength details, per-Exercise estimated strength trends and sync coverage for inclusive UTC dates. Coverage describes delivered ActivityRanges. SportProfile times date the observed boundaries. Trends sample the requested range. Follow nextExerciseOffset for more Exercises.")]
