@@ -9,7 +9,7 @@ using Xunit;
 
 namespace OakShore.Coach.Api.Tests;
 
-public sealed class ProfileTests(DatabaseFixture database) : IClassFixture<DatabaseFixture>
+public sealed partial class ProfileTests(DatabaseFixture database) : IClassFixture<DatabaseFixture>
 {
     [Fact]
     public async Task Training_summary_distinguishes_empty_sync_from_an_uncovered_period()
@@ -151,6 +151,10 @@ public sealed class ProfileTests(DatabaseFixture database) : IClassFixture<Datab
         await using var host = new CoachHost(database);
         using var client = AthleteClient(host);
         var beginning = new DateOnly(2024, 1, 1);
+        var squat = new { category = "SQUAT" };
+        var exercises = FixtureExerciseSets(24444892080L)
+            .Where(set => set.SetType == "ACTIVE" && set.Repetitions > 0 && set.Exercise is not null)
+            .DistinctBy(set => set.Exercise).ToArray();
         for (var period = 0; period < 9; period++)
         {
             var start = beginning.AddDays(period * 90);
@@ -170,7 +174,7 @@ public sealed class ProfileTests(DatabaseFixture database) : IClassFixture<Datab
                         ? new[] { new TimeInHeartRateZoneInput(1, 200), new TimeInHeartRateZoneInput(2, 600) }
                         : null,
                     exerciseSets = index % 2 == 0
-                        ? new[] { new { setType = "ACTIVE", repetitions = 5, weightKg = 40 } }
+                        ? exercises.Append(new ExerciseSetInput("ACTIVE", index == 2 ? 12 : 5, index == 2 ? null : 40, Exercise: squat)).ToArray()
                         : null
                 }).ToArray()
             });
@@ -192,8 +196,32 @@ public sealed class ProfileTests(DatabaseFixture database) : IClassFixture<Datab
         Assert.Equal(JsonValueKind.Null, history.GetProperty("lastSyncedAt").ValueKind);
         Assert.NotEmpty(recent.GetProperty("cardioIntensity").GetProperty("sportProfiles").EnumerateArray());
         Assert.Equal(0, recent.GetProperty("coverage").GetProperty("unsyncedDays").GetInt32());
-        Assert.All(new[] { recent, history }, summary =>
-            Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(summary.GetRawText()), 1, 8192));
+        foreach (var summary in new[] { recent, history })
+        {
+            Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(summary.GetRawText()), 1, 8192);
+            var strength = summary.GetProperty("strength");
+            var firstPage = strength.GetProperty("exerciseTrends").EnumerateArray().ToArray();
+            var next = strength.GetProperty("nextExerciseOffset").GetInt32();
+            var secondPage = await CallTool(client, "get_training_summary", new
+            {
+                from = summary.GetProperty("from").GetString(), to = summary.GetProperty("to").GetString(), exerciseOffset = next
+            });
+            Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(secondPage.GetRawText()), 1, 8192);
+            var remaining = secondPage.GetProperty("strength");
+            Assert.Equal(JsonValueKind.Null, remaining.GetProperty("nextExerciseOffset").ValueKind);
+            var trends = firstPage.Concat(remaining.GetProperty("exerciseTrends").EnumerateArray()).ToArray();
+            Assert.Equal(exercises.Length + 1, trends.Select(trend => trend.GetProperty("exercise").GetRawText()).Distinct().Count());
+            var squatTrend = Assert.Single(trends, trend => trend.GetProperty("exercise").GetProperty("category").GetString() == "SQUAT");
+            var observations = squatTrend.GetProperty("observations").EnumerateArray().ToArray();
+            Assert.Equal(summary.GetProperty("from").GetString(), observations[0].GetProperty("date").GetString());
+            Assert.Equal(5, observations[0].GetProperty("repetitions").GetInt32());
+            Assert.Equal(5, observations[1].GetProperty("repetitions").GetInt32());
+            Assert.True(observations[1].GetProperty("repSchemeChanged").GetBoolean());
+            Assert.Equal(strength.GetProperty("activityDetails")[0].GetProperty("activityId").GetInt64(),
+                observations[^1].GetProperty("activityId").GetInt64());
+            Assert.Equal(strength.GetProperty("activitiesWithStrengthDetail").GetInt32(),
+                observations.Length + squatTrend.GetProperty("omittedObservations").GetInt32());
+        }
     }
 
     [Fact]

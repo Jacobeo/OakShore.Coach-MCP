@@ -16,7 +16,8 @@ public sealed record SportProfileIntensity(SportProfile SportProfile, int Revisi
 public sealed record HeartRateZoneTotal(int ZoneNumber, double? Seconds, int ObservedActivities, int MissingActivities);
 
 public sealed record StrengthSummary(int ActivitiesWithStrengthDetail, int ActivitiesWithoutStrengthDetail,
-    int OmittedActivityDetails, IReadOnlyList<ActivityStrengthSummary> ActivityDetails);
+    int OmittedActivityDetails, IReadOnlyList<ActivityStrengthSummary> ActivityDetails,
+    IReadOnlyList<ExerciseTrend> ExerciseTrends, int? NextExerciseOffset);
 
 public sealed record ActivityStrengthSummary(long ActivityId, DateTimeOffset StartTimeUtc, int WorkingExerciseSets,
     int CancelledExerciseSets, decimal VolumeKg, double? AverageRepetitions);
@@ -47,22 +48,24 @@ public sealed record TrainingSummaryRecords(
     IReadOnlyList<TrainingActivity> Activities,
     int ActivitiesWithStrengthDetail,
     ILookup<long, ExerciseSet> ExerciseSets,
+    IReadOnlyList<ExerciseSetObservation> ExerciseSetObservations,
+    int? NextExerciseOffset,
     ILookup<long, TimeInHeartRateZone> HeartRateZoneTimes,
     IReadOnlyList<ObservedSportProfile> SportProfiles,
     IReadOnlyList<SyncedActivityRange> SyncedRanges);
 
 public interface ITrainingSummaryRepository
 {
-    Task<TrainingSummaryRecords> ReadAsync(string userId, DateOnly from, DateOnly to, CancellationToken cancellationToken);
+    Task<TrainingSummaryRecords> ReadAsync(string userId, DateOnly from, DateOnly to, int exerciseOffset, CancellationToken cancellationToken);
 }
 
 public sealed class TrainingSummaryService(ITrainingSummaryRepository repository)
 {
     public const int StrengthActivityDetailLimit = 20;
 
-    public async Task<TrainingSummary> GetAsync(string userId, DateOnly from, DateOnly to, CancellationToken cancellationToken)
+    public async Task<TrainingSummary> GetAsync(string userId, DateOnly from, DateOnly to, int exerciseOffset, CancellationToken cancellationToken)
     {
-        var records = await repository.ReadAsync(userId, from, to, cancellationToken);
+        var records = await repository.ReadAsync(userId, from, to, exerciseOffset, cancellationToken);
         var cardio = records.Activities.Where(activity => !activity.IsStrength).ToArray();
         var strength = records.Activities.Where(activity => activity.IsStrength).ToArray();
 
@@ -76,7 +79,8 @@ public sealed class TrainingSummaryService(ITrainingSummaryRepository repository
             }).ToArray();
         var strengthSummary = new StrengthSummary(records.ActivitiesWithStrengthDetail,
             strength.Length - records.ActivitiesWithStrengthDetail,
-            records.ActivitiesWithStrengthDetail - activityDetails.Length, activityDetails);
+            records.ActivitiesWithStrengthDetail - activityDetails.Length, activityDetails,
+            ExerciseTrend.From(records.ExerciseSetObservations), records.NextExerciseOffset);
 
         var profiles = cardio.ToLookup(activity => (activity.SportProfileName, activity.SportProfileRevision));
         var intensity = records.SportProfiles

@@ -100,7 +100,7 @@ _Avoid_: zone summary, intensity breakdown, cardio summary
 **TrainingSummary**:
 Recorded Activity totals by modality for an inclusive UTC date range, with
 Cardio time by observed SportProfile revision, per-Activity StrengthDetail
-figures, and ActivityRange sync coverage. Coverage describes delivered syncs.
+figures, ExerciseTrends, and ActivityRange sync coverage. Coverage describes delivered syncs.
 A Backfill supplies records without establishing sync coverage.
 
 ### Prescribed training
@@ -188,10 +188,17 @@ rather than read daily. Read as a trend over weeks.
 _Avoid_: fitness, VO2, aerobic capacity
 
 **EstimatedOneRepMax**:
-The heaviest single repetition a working ExerciseSet implies for its Exercise,
-estimated from repetitions and weight. Read as a trend within one rep scheme: a
-change of scheme steps the estimate without the strength changing.
+The heaviest single repetition a working ExerciseSet implies for its Exercise.
+A single repetition uses its recorded weight. For more repetitions the Epley
+estimate is weight in kilograms × (30 + repetitions) / 30. More than ten
+repetitions carry lower confidence.
 _Avoid_: 1RM, e1RM, one-rep max, PR
+
+**ExerciseTrend**:
+One Exercise's dated EstimatedOneRepMax observations. Each Activity contributes
+its highest unrounded estimate for that Exercise. Ties go to fewer repetitions,
+then the first ExerciseSet in recorded order. The selected repetitions state the
+rep scheme. A change of scheme can shift the estimate even at the same strength.
 
 **Adherence**:
 The degree to which Activities match the work agreed for a date range, using

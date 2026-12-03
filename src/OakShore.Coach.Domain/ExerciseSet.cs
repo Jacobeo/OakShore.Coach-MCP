@@ -27,7 +27,7 @@ public sealed record ExerciseSet(
     int? WktStepIndex,
     string Source)
 {
-    private const string ActiveSetType = "ACTIVE";
+    public const string ActiveSetType = "ACTIVE";
 
     public bool Working => SetType == ActiveSetType && Repetitions is > 0;
     // Zero repetitions on an active set is the only reliable cancellation signal;

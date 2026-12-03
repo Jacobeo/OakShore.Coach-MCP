@@ -12,11 +12,12 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
 {
     [McpServerTool(Name = "get_training_summary", ReadOnly = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(TrainingSummary))]
-    [Description("Read recorded Activity totals by modality, stored Cardio times by SportProfile revision, up to 20 recent Activity strength details, and sync coverage for an inclusive date range. Activity dates use UTC. Coverage describes delivered ActivityRanges. SportProfile observation times describe when boundaries were observed.")]
+    [Description("Read recorded Activity totals by modality, Cardio times by SportProfile revision, up to 20 recent Activity strength details, per-Exercise estimated strength trends and sync coverage for inclusive UTC dates. Coverage describes delivered ActivityRanges. SportProfile times date the observed boundaries. Trends sample the requested range. Follow nextExerciseOffset for more Exercises.")]
     public async Task<CallToolResult> GetTrainingSummary(
         [Description("First date, inclusive, in UTC as YYYY-MM-DD.")] string from,
         [Description("Last date, inclusive, in UTC as YYYY-MM-DD.")] string to,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [Description("Offset into Exercises ordered by category and name. Start at zero, then use nextExerciseOffset.")] int exerciseOffset = 0)
     {
         (DateOnly From, DateOnly To) dates;
         try
@@ -25,19 +26,12 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
         }
         catch (ArgumentException)
         {
-            return new CallToolResult
-            {
-                IsError = true,
-                Content = [],
-                StructuredContent = JsonSerializer.SerializeToElement(new
-                {
-                    error = "Use YYYY-MM-DD dates with from no later than to.",
-                    lastSyncedAt = (DateTimeOffset?)null
-                })
-            };
+            return Error("Use YYYY-MM-DD dates with from no later than to.");
         }
+        if (exerciseOffset < 0)
+            return Error("exerciseOffset must be nonnegative.");
         var userId = context.HttpContext!.User.FindFirst("sub")!.Value;
-        var response = await trainingSummary.GetAsync(userId, dates.From, dates.To, cancellationToken);
+        var response = await trainingSummary.GetAsync(userId, dates.From, dates.To, exerciseOffset, cancellationToken);
         return new CallToolResult
         {
             Content = [],
@@ -91,14 +85,15 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
         }
         catch (ArgumentException error)
         {
-            return new CallToolResult
-            {
-                IsError = true,
-                Content = [],
-                StructuredContent = JsonSerializer.SerializeToElement(new { error = error.Message, lastSyncedAt = (DateTimeOffset?)null })
-            };
+            return Error(error.Message);
         }
     }
+
+    private static CallToolResult Error(string error) => new()
+    {
+        IsError = true, Content = [],
+        StructuredContent = JsonSerializer.SerializeToElement(new { error, lastSyncedAt = (DateTimeOffset?)null })
+    };
 
     private static CallToolResult Result(AthleteProfileResponse response)
     {
