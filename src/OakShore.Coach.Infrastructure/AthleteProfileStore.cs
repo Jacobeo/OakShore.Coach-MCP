@@ -18,6 +18,7 @@ public sealed class AthleteProfileStore(IConfiguration configuration) : DbContex
     internal DbSet<DailySummaryRow> DailySummaries => Set<DailySummaryRow>();
     internal DbSet<TrainingLoadRow> TrainingLoads => Set<TrainingLoadRow>();
     internal DbSet<VO2maxEstimateRow> VO2maxEstimates => Set<VO2maxEstimateRow>();
+    internal DbSet<MacrocycleRow> Macrocycles => Set<MacrocycleRow>();
     internal DbSet<IngestBatchRow> IngestBatches => Set<IngestBatchRow>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder options) =>
@@ -109,6 +110,11 @@ public sealed class AthleteProfileStore(IConfiguration configuration) : DbContex
         vo2maxEstimate.Property(row => row.Sport).HasMaxLength(20).UseCollation("Latin1_General_100_BIN2");
         vo2maxEstimate.Property(row => row.CalendarDate).HasColumnType("date");
 
+        var macrocycle = modelBuilder.Entity<MacrocycleRow>();
+        macrocycle.ToTable("Macrocycles");
+        macrocycle.HasKey(row => new { row.UserId, row.PlannedStartDate });
+        macrocycle.Property(row => row.UserId).HasMaxLength(255).UseCollation("Latin1_General_100_BIN2");
+
         var batch = modelBuilder.Entity<IngestBatchRow>();
         batch.ToTable("IngestBatches");
         batch.HasKey(row => new { row.UserId, row.BatchHash });
@@ -133,7 +139,8 @@ public sealed class AthleteProfileStore(IConfiguration configuration) : DbContex
             "OakShore.Coach.Infrastructure.Migrations.0009_DailyWellness.sql",
             "OakShore.Coach.Infrastructure.Migrations.0010_DailyForm.sql",
             "OakShore.Coach.Infrastructure.Migrations.0011_ExerciseSetSource.sql",
-            "OakShore.Coach.Infrastructure.Migrations.0012_ActivityProvenance.sql"
+            "OakShore.Coach.Infrastructure.Migrations.0012_ActivityProvenance.sql",
+            "OakShore.Coach.Infrastructure.Migrations.0013_Macrocycles.sql"
         })
         {
             await using var stream = typeof(AthleteProfileStore).Assembly.GetManifestResourceStream(resource)

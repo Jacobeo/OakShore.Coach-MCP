@@ -71,6 +71,8 @@ public partial class Program
         builder.Services.AddScoped<TrainingSummaryService>();
         builder.Services.AddScoped<ICurrentFormRepository, CurrentFormRepository>();
         builder.Services.AddScoped<CurrentFormService>();
+        builder.Services.AddScoped<IMacrocycleRepository, MacrocycleRepository>();
+        builder.Services.AddScoped<MacrocycleService>();
         builder.Services.AddHttpClient("Ingest", (services, client) =>
         {
             client.BaseAddress = new Uri(builder.Configuration["Ingest:BaseUrl"] ?? publicUrl);

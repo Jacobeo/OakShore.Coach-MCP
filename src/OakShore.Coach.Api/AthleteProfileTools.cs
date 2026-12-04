@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text.Json;
 using OakShore.Coach.Domain;
 using ModelContextProtocol.Protocol;
@@ -8,8 +9,60 @@ namespace OakShore.Coach.Api;
 
 [McpServerToolType]
 public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStatusService syncStatus,
-    TrainingSummaryService trainingSummary, CurrentFormService currentForm, IHttpContextAccessor context)
+    TrainingSummaryService trainingSummary, CurrentFormService currentForm, MacrocycleService macrocycles, IHttpContextAccessor context)
 {
+    [McpServerTool(Name = "get_macrocycle", ReadOnly = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(MacrocycleResponse))]
+    [Description("Read the saved Macrocycle effective on a date, its prioritized Goals and Mesocycles, and where the date falls within the Mesocycle. Reports whether a WeekOutline exists.")]
+    public async Task<CallToolResult> GetMacrocycle(CancellationToken cancellationToken,
+        [Description("Date as YYYY-MM-DD. Defaults to today in UTC.")] string? date = null)
+    {
+        try
+        {
+            var requestedDate = date is null ? (DateOnly?)null : ParseDate(date, nameof(date));
+            var userId = context.HttpContext!.User.FindFirst("sub")!.Value;
+            return Result(await macrocycles.GetAsync(userId, requestedDate, cancellationToken));
+        }
+        catch (ArgumentException error)
+        {
+            return Error(error.Message);
+        }
+    }
+
+    [McpServerTool(Name = "set_macrocycle", ReadOnly = false, Destructive = false, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(MacrocycleResponse))]
+    [Description("Save an agreed new Macrocycle with its Goal snapshot and Mesocycle outlines.")]
+    public async Task<CallToolResult> SetMacrocycle(
+        [Description("First planned date, inclusive, as YYYY-MM-DD.")] string plannedStartDate,
+        [Description("Last planned date, inclusive, as YYYY-MM-DD. Equals goalsTargetDate.")] string plannedEndDate,
+        [Description("Shared Goal deadline as YYYY-MM-DD.")] string goalsTargetDate,
+        [Description("Authored Goals in priority order, highest first.")] IReadOnlyList<Goal> goals,
+        [Description("Authored Mesocycles in date order, with inclusive YYYY-MM-DD dates and adaptation, progression and recovery prose.")] IReadOnlyList<MesocycleInput?> mesocycles,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var macrocycle = new Macrocycle(ParseDate(plannedStartDate, nameof(plannedStartDate)),
+                ParseDate(plannedEndDate, nameof(plannedEndDate)), ParseDate(goalsTargetDate, nameof(goalsTargetDate)),
+                goals, mesocycles?.Select(item => item is null
+                    ? throw new ArgumentException("Each Mesocycle must be an outline.")
+                    : new Mesocycle(ParseDate(item.StartDate, "Mesocycle startDate"),
+                        ParseDate(item.EndDate, "Mesocycle endDate"),
+                        item.IntendedAdaptation, item.ProgressionIntent, item.RecoveryIntent)).ToArray() ?? []);
+            var userId = context.HttpContext!.User.FindFirst("sub")!.Value;
+            return Result(await macrocycles.SetAsync(userId, macrocycle, cancellationToken));
+        }
+        catch (ArgumentException error)
+        {
+            return Error(error.Message);
+        }
+    }
+
+    private static DateOnly ParseDate(string? value, string name) =>
+        DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            ? date
+            : throw new ArgumentException($"{name} must be a YYYY-MM-DD date.");
+
     [McpServerTool(Name = "get_current_form", ReadOnly = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(CurrentForm))]
     [Description("Read stored current form with observation dates, evidence coverage and sync freshness. Garmin's weekly TrainingLoad against its tunnel describes load progression. Strength TrainingLoad counts working ExerciseSets. Sleep duration is an upper bound on a fragmented night. Garmin's dated six-week VO2max trend can be flat during strength-focused Mesocycles. Ranges include the current UTC date.")]
@@ -109,7 +162,7 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
         StructuredContent = JsonSerializer.SerializeToElement(new { error, lastSyncedAt = (DateTimeOffset?)null })
     };
 
-    private static CallToolResult Result(AthleteProfileResponse response)
+    private static CallToolResult Result<T>(T response)
     {
         return new CallToolResult
         {
@@ -118,3 +171,6 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
         };
     }
 }
+
+public sealed record MesocycleInput(string StartDate, string EndDate, string IntendedAdaptation,
+    string ProgressionIntent, string RecoveryIntent);
