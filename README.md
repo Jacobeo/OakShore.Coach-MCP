@@ -253,6 +253,24 @@ Production. Staging is for setup and testing, not permanent live use.
 
 ## Connect ChatGPT
 
+### Create a Macrocycle
+
+Connect Coach using the setup below. In an eligible ChatGPT workspace, open
+**Plugins → Skills → Add → Upload from your computer** and upload an archive
+of [the `create-macrocycle` Skill folder](docs/skills/create-macrocycle/).
+Run this command from the repository root in PowerShell.
+
+```powershell
+Compress-Archive -Path docs/skills/create-macrocycle -DestinationPath "$env:TEMP/create-macrocycle.zip" -Force
+```
+
+In a new ChatGPT chat with Coach selected, ask “Use create-macrocycle to
+interview me for a new Macrocycle.” The interview ends with a complete
+suggestion to approve or reject. See the [ChatGPT Skills guide](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)
+and the [worked example](docs/example-session.md#1-initial-creation-through-the-chatgpt-skill).
+
+### Set up Coach
+
 Use the athlete's ChatGPT account on desktop. In **Settings → Security and login**,
 enable **Developer mode**. Open **ChatGPT Plugins**, add a connection named
 **Coach**, and enter
