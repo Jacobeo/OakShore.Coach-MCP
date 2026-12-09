@@ -13,7 +13,7 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
 {
     [McpServerTool(Name = "get_macrocycle", ReadOnly = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(MacrocycleResponse))]
-    [Description("Read the saved Macrocycle effective on a date, its prioritized Goals and Mesocycles, and where the date falls within the Mesocycle. Reports whether a WeekOutline exists.")]
+    [Description("Read the saved Macrocycle effective on a date, its planned and effective dates, prioritized Goals and Mesocycles, and where the date falls within the Mesocycle. Reports whether a WeekOutline exists.")]
     public async Task<CallToolResult> GetMacrocycle(CancellationToken cancellationToken,
         [Description("Date as YYYY-MM-DD. Defaults to today in UTC.")] string? date = null)
     {
@@ -31,14 +31,16 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
 
     [McpServerTool(Name = "set_macrocycle", ReadOnly = false, Destructive = false, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(MacrocycleResponse))]
-    [Description("Save an agreed new Macrocycle with its Goal snapshot and Mesocycle outlines.")]
+    [Description("Save an agreed new Macrocycle with its Goal snapshot and Mesocycle outlines. For an agreed early replacement, identify the existing Macrocycle and supply its stop date.")]
     public async Task<CallToolResult> SetMacrocycle(
         [Description("First planned date, inclusive, as YYYY-MM-DD.")] string plannedStartDate,
         [Description("Last planned date, inclusive, as YYYY-MM-DD. Equals goalsTargetDate.")] string plannedEndDate,
         [Description("Shared Goal deadline as YYYY-MM-DD.")] string goalsTargetDate,
         [Description("Authored Goals in priority order, highest first.")] IReadOnlyList<Goal> goals,
         [Description("Authored Mesocycles in date order, with inclusive YYYY-MM-DD dates and adaptation, progression and recovery prose.")] IReadOnlyList<MesocycleInput?> mesocycles,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [Description("For an agreed early replacement only, the planned start date of the Macrocycle to stop, as YYYY-MM-DD. Required with stopDate.")] string? replacedMacrocycleStartDate = null,
+        [Description("For an agreed early replacement only, the last effective date of the existing Macrocycle as YYYY-MM-DD. Must precede the new plannedStartDate.")] string? stopDate = null)
     {
         try
         {
@@ -50,7 +52,11 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
                         ParseDate(item.EndDate, "Mesocycle endDate"),
                         item.IntendedAdaptation, item.ProgressionIntent, item.RecoveryIntent)).ToArray() ?? []);
             var userId = context.HttpContext!.User.FindFirst("sub")!.Value;
-            return Result(await macrocycles.SetAsync(userId, macrocycle, cancellationToken));
+            if ((replacedMacrocycleStartDate is null) != (stopDate is null))
+                throw new ArgumentException("Provide both replacedMacrocycleStartDate and stopDate for an early replacement.");
+            var stop = stopDate is null ? null : new MacrocycleStop(
+                ParseDate(replacedMacrocycleStartDate, nameof(replacedMacrocycleStartDate)), ParseDate(stopDate, nameof(stopDate)));
+            return Result(await macrocycles.SetAsync(userId, macrocycle, stop, cancellationToken));
         }
         catch (ArgumentException error)
         {

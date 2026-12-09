@@ -3,9 +3,13 @@ namespace OakShore.Coach.Domain;
 public sealed record Mesocycle(DateOnly StartDate, DateOnly EndDate, string IntendedAdaptation,
     string ProgressionIntent, string RecoveryIntent);
 
+public sealed record MacrocycleStop(DateOnly PlannedStartDate, DateOnly StopDate);
+
 public sealed record Macrocycle(DateOnly PlannedStartDate, DateOnly PlannedEndDate, DateOnly GoalsTargetDate,
-    IReadOnlyList<Goal> Goals, IReadOnlyList<Mesocycle> Mesocycles)
+    IReadOnlyList<Goal> Goals, IReadOnlyList<Mesocycle> Mesocycles, DateOnly? StopDate = null)
 {
+    internal DateOnly EffectiveEndDate => StopDate ?? PlannedEndDate;
+
     internal void Validate()
     {
         if (PlannedStartDate > PlannedEndDate || PlannedEndDate != GoalsTargetDate)
@@ -38,23 +42,30 @@ public sealed record Macrocycle(DateOnly PlannedStartDate, DateOnly PlannedEndDa
 
 public sealed record MacrocycleResponse(DateOnly Date, string Status, Macrocycle? Macrocycle,
     DateTimeOffset? LastSyncedAt, Mesocycle? Mesocycle = null, int? ElapsedDays = null, int? MesocycleWeek = null,
-    DateOnly? WeekStartDate = null, DateOnly? WeekEndDate = null, string? WeekOutlineStatus = null);
+    DateOnly? WeekStartDate = null, DateOnly? WeekEndDate = null, string? WeekOutlineStatus = null)
+{
+    public DateOnly? EffectiveStartDate => Macrocycle?.PlannedStartDate;
+    public DateOnly? EffectiveEndDate => Macrocycle?.EffectiveEndDate;
+}
 
 public interface IMacrocycleRepository
 {
-    Task<bool> TryAddAsync(string userId, Macrocycle macrocycle, DateTimeOffset lastSyncedAt, CancellationToken cancellationToken);
+    Task AddAsync(string userId, Macrocycle macrocycle, MacrocycleStop? stop, DateTimeOffset lastSyncedAt,
+        CancellationToken cancellationToken);
     Task<(Macrocycle Macrocycle, DateTimeOffset LastSyncedAt)?> FindAsync(string userId, DateOnly date,
         CancellationToken cancellationToken);
 }
 
 public sealed class MacrocycleService(IMacrocycleRepository repository, TimeProvider clock)
 {
-    public async Task<MacrocycleResponse> SetAsync(string userId, Macrocycle macrocycle, CancellationToken cancellationToken)
+    public async Task<MacrocycleResponse> SetAsync(string userId, Macrocycle macrocycle, MacrocycleStop? stop,
+        CancellationToken cancellationToken)
     {
         macrocycle.Validate();
+        if (stop is not null && (stop.StopDate < stop.PlannedStartDate || stop.StopDate >= macrocycle.PlannedStartDate))
+            throw new ArgumentException("The stop date must fall from the existing Macrocycle's start up to the day before the replacement starts.");
         var savedAt = clock.GetUtcNow();
-        if (!await repository.TryAddAsync(userId, macrocycle, savedAt, cancellationToken))
-            throw new ArgumentException("An effective Macrocycle overlaps the planned dates.");
+        await repository.AddAsync(userId, macrocycle, stop, savedAt, cancellationToken);
         return Locate(macrocycle, savedAt, macrocycle.PlannedStartDate, DateOnly.FromDateTime(savedAt.UtcDateTime));
     }
 
@@ -75,10 +86,11 @@ public sealed class MacrocycleService(IMacrocycleRepository repository, TimeProv
         var monday = MondayDayNumber(date);
         var firstMonday = MondayDayNumber(mesocycle.StartDate);
         var status = today < macrocycle.PlannedStartDate ? "future"
-            : today > macrocycle.PlannedEndDate ? "historical" : "current";
+            : today > macrocycle.EffectiveEndDate ? "historical" : "current";
         return new(date, status, macrocycle, lastSyncedAt, mesocycle, elapsed, (monday - firstMonday) / 7 + 1,
             DateOnly.FromDayNumber(Math.Max(monday, mesocycle.StartDate.DayNumber)),
-            DateOnly.FromDayNumber(Math.Min(monday + 6, mesocycle.EndDate.DayNumber)), "absent");
+            DateOnly.FromDayNumber(Math.Min(monday + 6, Math.Min(mesocycle.EndDate.DayNumber,
+                macrocycle.EffectiveEndDate.DayNumber))), "absent");
     }
 
     private static int MondayDayNumber(DateOnly date) => date.DayNumber - ((int)date.DayOfWeek + 6) % 7;

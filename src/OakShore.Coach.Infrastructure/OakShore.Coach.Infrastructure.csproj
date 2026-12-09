@@ -16,5 +16,6 @@
     <EmbeddedResource Include="Migrations/0011_ExerciseSetSource.sql" />
     <EmbeddedResource Include="Migrations/0012_ActivityProvenance.sql" />
     <EmbeddedResource Include="Migrations/0013_Macrocycles.sql" />
+    <EmbeddedResource Include="Migrations/0014_MacrocycleStopDate.sql" />
   </ItemGroup>
 </Project>

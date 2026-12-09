@@ -7,6 +7,91 @@ namespace OakShore.Coach.Api.Tests;
 public sealed partial class ProfileTests
 {
     [Fact]
+    public async Task Replacement_Macrocycles_preserve_intent_and_change_direction_only_after_an_agreed_stop()
+    {
+        var clock = new MutableClock(DateTimeOffset.Parse("2026-10-05T10:00:00Z"));
+        await using var host = new CoachHost(database) { Clock = clock };
+        using var owner = AthleteClient(host, "replacement-owner");
+        using var other = AthleteClient(host, "Replacement-owner");
+        var draft = (string start, string end) => new
+        {
+            plannedStartDate = start, plannedEndDate = end, goalsTargetDate = end,
+            goals = new[] { new { description = "Build endurance" }, new { description = "Finish strong" } },
+            mesocycles = new[] { new { startDate = start, endDate = end, intendedAdaptation = "Base",
+                progressionIntent = "Add easy time.", recoveryIntent = "Rest as needed." } },
+            replacedMacrocycleStartDate = (string?)null, stopDate = (string?)null
+        };
+        var initial = draft("2026-10-05", "2026-10-18");
+        var old = await CallTool(owner, "set_macrocycle", initial);
+        await CallTool(other, "set_macrocycle", initial);
+        var later = await CallTool(owner, "set_macrocycle", draft("2026-10-20", "2026-10-25"));
+        Assert.Equal("future", later.GetProperty("status").GetString());
+        Assert.True(JsonElement.DeepEquals(old, await Read(owner, "2026-10-05")));
+
+        clock.Set(DateTimeOffset.Parse("2026-10-08T10:00:00Z"));
+        foreach (var invalid in new[]
+        {
+            draft("2026-10-09", "2026-10-15") with { stopDate = "2026-10-08" },
+            draft("2026-10-09", "2026-10-15") with { replacedMacrocycleStartDate = "2026-10-05",
+                stopDate = "2026-10-08", goalsTargetDate = "2026-10-16" },
+            draft("2026-10-09", "2026-10-20") with { replacedMacrocycleStartDate = "2026-10-05", stopDate = "2026-10-08" },
+            draft("2026-10-08", "2026-10-15") with { replacedMacrocycleStartDate = "2026-10-05", stopDate = "2026-10-08" },
+            draft("2026-10-09", "2026-10-15") with { replacedMacrocycleStartDate = "2026-10-05", stopDate = "2026-10-04" }
+        })
+        {
+            var response = (await Rpc(owner, "tools/call", new { name = "set_macrocycle", arguments = invalid }))
+                .GetProperty("result");
+            Assert.True(response.GetProperty("isError").GetBoolean());
+            Assert.Empty(response.GetProperty("content").EnumerateArray());
+            Assert.Equal(JsonValueKind.Null, response.GetProperty("structuredContent").GetProperty("lastSyncedAt").ValueKind);
+            var unchanged = await Read(owner, "2026-10-09");
+            Assert.True(JsonElement.DeepEquals(old.GetProperty("macrocycle"), unchanged.GetProperty("macrocycle")));
+            Assert.Equal(old.GetProperty("lastSyncedAt").GetDateTimeOffset(), unchanged.GetProperty("lastSyncedAt").GetDateTimeOffset());
+            Assert.Equal("noEffectiveMacrocycle", (await Read(owner, "2026-10-19")).GetProperty("status").GetString());
+        }
+
+        var replacement = draft("2026-10-10", "2026-10-15") with
+        {
+            replacedMacrocycleStartDate = "2026-10-05", stopDate = "2026-10-08"
+        };
+        await CallTool(owner, "set_macrocycle", replacement);
+        var stopped = await Read(owner, "2026-10-08");
+        Assert.Equal("current", stopped.GetProperty("status").GetString());
+        Assert.Equal("2026-10-08", stopped.GetProperty("effectiveEndDate").GetString());
+        Assert.Equal("2026-10-08", stopped.GetProperty("macrocycle").GetProperty("stopDate").GetString());
+        Assert.Equal("2026-10-08", stopped.GetProperty("weekEndDate").GetString());
+        foreach (var property in old.GetProperty("macrocycle").EnumerateObject().Where(property => property.Name != "stopDate"))
+            Assert.True(JsonElement.DeepEquals(property.Value, stopped.GetProperty("macrocycle").GetProperty(property.Name)), property.Name);
+
+        clock.Set(DateTimeOffset.Parse("2026-10-10T10:00:00Z"));
+        Assert.Equal("historical", (await Read(owner, "2026-10-07")).GetProperty("status").GetString());
+        Assert.Equal("noEffectiveMacrocycle", (await Read(owner, "2026-10-09")).GetProperty("status").GetString());
+        var current = await Read(owner, "2026-10-10");
+        Assert.Equal("current", current.GetProperty("status").GetString());
+        Assert.Equal("2026-10-10", current.GetProperty("effectiveStartDate").GetString());
+        Assert.Equal("2026-10-10", current.GetProperty("weekStartDate").GetString());
+        Assert.Equal("absent", current.GetProperty("weekOutlineStatus").GetString());
+        Assert.Equal(stopped.GetProperty("lastSyncedAt").GetDateTimeOffset(), current.GetProperty("lastSyncedAt").GetDateTimeOffset());
+        Assert.Equal(DateTimeOffset.Parse("2026-10-08T10:00:00Z"), current.GetProperty("lastSyncedAt").GetDateTimeOffset());
+        var staleApproval = (await Rpc(owner, "tools/call", new
+        {
+            name = "set_macrocycle",
+            arguments = draft("2026-10-14", "2026-10-18") with
+            {
+                replacedMacrocycleStartDate = "2026-10-05", stopDate = "2026-10-13"
+            }
+        })).GetProperty("result");
+        Assert.True(staleApproval.GetProperty("isError").GetBoolean());
+        var lastDay = await Read(owner, "2026-10-15");
+        Assert.Equal("2026-10-15", lastDay.GetProperty("weekEndDate").GetString());
+        Assert.True(JsonElement.DeepEquals(current.GetProperty("macrocycle"), lastDay.GetProperty("macrocycle")));
+        Assert.Equal("noEffectiveMacrocycle", (await Read(owner, "2026-10-16")).GetProperty("status").GetString());
+        Assert.True(JsonElement.DeepEquals(later, await Read(owner, "2026-10-20")));
+        Assert.Equal("2026-10-18", (await Read(other, "2026-10-10")).GetProperty("effectiveEndDate").GetString());
+
+        static Task<JsonElement> Read(HttpClient client, string date) => CallTool(client, "get_macrocycle", new { date });
+    }
+    [Fact]
     public async Task Initial_Macrocycles_preserve_authored_intent_across_profile_edits_and_host_recreation()
     {
         var savedAt = DateTimeOffset.Parse("2026-10-07T10:00:00Z");
