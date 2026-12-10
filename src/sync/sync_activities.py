@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import sync_sign_in
+from sync_run import SyncRun
 from sync_slot import AlreadyRunning, sync_slot
 from watermark import Watermark
 
@@ -516,18 +517,29 @@ def main() -> int:
     if args.max_days < 1:
         parser.error("--max-days must be at least 1")
     from garmin_client import GarminActivityClient, load_token_client
-    from notify import notifier_from_environment
+    from notify import alert_for, notifier_from_environment
 
     # A bad command line is the athlete's own doing and has already been reported, so
     # only what happens from the token onwards is worth a notification.
     notify = notifier_from_environment()
+    history = None
+    remaining = 0
+    stage = "Reading Garmin"
 
     def sync() -> None:
+        nonlocal history, remaining
+        source = "Dashboard" if os.environ.get("COACH_SYNC_SOURCE") == "dashboard" else "Scheduled or PowerShell"
+        history = SyncRun(slot_file.parent / "history", source)
+        history.start()
         garmin = GarminActivityClient.from_login(load_token_client(args.token_dir, args.pace),
                                                  args.pace)
 
         def post(batch: dict[str, Any]) -> None:
+            nonlocal stage
+            stage = f"Sending {batch['activityRange']['fromDate']} to Coach"
             post_to_ingest(args.ingest_url, token, batch)
+            history.delivered(batch)
+            stage = "Reading Garmin or saving the Watermark"
 
         watermark = Watermark(Path(args.watermark_file).expanduser())
         if explicit:
@@ -536,9 +548,21 @@ def main() -> int:
         else:
             days, count, left = run_watermark(date.today(), args.earliest_date, args.max_days,
                                               watermark, garmin, post)
+        remaining = left
         print(f"Synced {days} days ({count} Activities); {left} days remaining")
 
-    return run_unless_already_running(slot_file, sync, notify)
+    def sync_and_record() -> None:
+        try:
+            sync()
+        except Exception as error:
+            if history is not None:
+                title = alert_for(error, datetime.now().astimezone()).title
+                history.finish(f"{title} · {stage}.", remaining)
+            raise
+        if history is not None:
+            history.finish(None, remaining)
+
+    return run_unless_already_running(slot_file, sync_and_record, notify)
 
 
 if __name__ == "__main__":

@@ -2,8 +2,11 @@
 right after an Activity can land together, and both write the same watermark and post
 the same days, so only one may proceed."""
 
+import json
+import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -13,6 +16,7 @@ sys.path.insert(0, str(ROOT / "src" / "sync"))
 
 from sync_slot import AlreadyRunning, sync_slot  # noqa: E402
 from sync_activities import run_unless_already_running  # noqa: E402
+from sync_run import SyncRun  # noqa: E402
 
 
 class SyncSlotTests(unittest.TestCase):
@@ -85,6 +89,32 @@ class OverlappingRunTests(unittest.TestCase):
 
         self.assertEqual(1, exit_code)
         self.assertEqual(1, len(alerts))
+
+
+class SyncRunHistoryTests(unittest.TestCase):
+    def test_delivery_survives_a_failure_and_a_no_data_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            failed = SyncRun(folder, "Dashboard")
+            failed.start()
+            failed.delivered({
+                "activityRange": {"fromDate": "2026-12-01"},
+                "activities": [{"exerciseSets": [{}], "activityName": "private name"}],
+            })
+            failed.finish("Ingest did not accept the next day.", 1)
+            self.assertFalse((folder / "last-success.json").exists())
+            delivery = (folder / "last-delivery.json").read_text()
+            self.assertNotIn("private name", delivery)
+            self.assertEqual(1, json.loads(delivery)["deliveries"][0]["counts"]["ExerciseSets"])
+
+            old = time.time() - 31 * 86400
+            os.utime(failed.path, (old, old))
+            empty = SyncRun(folder, "Dashboard")
+            empty.start()
+            empty.finish(None, 0)
+            self.assertFalse(failed.path.exists())
+            self.assertEqual(delivery, (folder / "last-delivery.json").read_text())
+            self.assertEqual("No new data", json.loads((folder / "last-success.json").read_text())["status"])
 
 
 if __name__ == "__main__":

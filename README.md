@@ -1,5 +1,8 @@
 # Coach MCP
 
+[Coach user guide](docs/user-guide.md) covers ChatGPT conversations, the
+Macrocycle creation Skill, the MCP tools, and the Windows sync dashboard.
+
 The local AthleteProfile slice exposes `get_athlete_profile` and
 `update_athlete_profile` at `/mcp`, with authenticated writes through `/ingest`.
 It implements [ticket 01](.scratch/02-athlete-profile-vertical-slice/issues/01-body-weight-through-mcp.md),
@@ -276,8 +279,8 @@ enable **Developer mode**. Open **ChatGPT Plugins**, add a connection named
 **Coach**, and enter
 `https://oakshore-coach-api.yellowpond-6d7fb869.northeurope.azurecontainerapps.io/mcp`
 as its server URL. ChatGPT's [MCP setup guide](https://developers.openai.com/plugins/build/app-quickstart)
-describes this flow. The connector should expose exactly
-`get_athlete_profile` and `update_athlete_profile`.
+describes this flow. The connector should expose the nine tools listed in
+the [user guide](docs/user-guide.md#mcp-tools).
 
 The WorkOS Staging issuer advertises Client ID Metadata Document support,
 Dynamic Client Registration, and PKCE `S256`. Its OAuth metadata does not

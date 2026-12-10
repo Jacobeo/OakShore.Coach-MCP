@@ -290,6 +290,12 @@ Azure never sends one, because it cannot tell a failed sync from a machine that
 is switched off.
 _Avoid_: alert, error, push, warning, reminder
 
+**SyncRun**:
+One execution of the home sync that acquires the SyncSlot. Its local log records
+the outcome and the dates and record counts Coach acknowledged. A successful
+SyncRun can send no data. An acknowledged batch can precede a failure later
+in the same SyncRun.
+
 **SyncStatus**:
 The stored record count and last successful sync time for each collection, plus
 the most recent Activity summary when one is stored, and the latest date a
