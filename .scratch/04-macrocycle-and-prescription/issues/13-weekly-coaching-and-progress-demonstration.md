@@ -52,3 +52,11 @@ recorded evidence.
 - [ ] Demonstration records are tracked and visible in the solution. The
   workflow adds no Garmin write, step-level Workout generation, server model
   call, new test seam or additional MCP tool.
+
+## Comments
+
+Recreate the isolated Coach Demo Azure environment before running this live
+demonstration. Deploy the completed weekly coaching and Adherence tools and
+seed synthetic training and current-form data before testing progress review.
+See the [ticket 06 recreation runbook and routing checks](06-macrocycle-creation-skill.md#recreate-coach-demo-for-ticket-13).
+Ticket 06's committed creation evidence remains available in that ticket.

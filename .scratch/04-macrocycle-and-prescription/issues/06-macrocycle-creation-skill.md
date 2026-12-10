@@ -152,3 +152,55 @@ and one `set_macrocycle` for early replacement. The Coach Demo tool surface
 contained no weekly prescription tool, and the date lookups confirmed absent
 WeekOutlines. These live interviews and MCP readbacks demonstrate the
 [build-order step 5 done-when criterion](../../../docs/build-order.md#step-5--macrocycle-creation-through-a-skill).
+
+### Recreate Coach Demo for ticket 13
+
+On 2026-12-10, Azure accepted deletion of `rg-oakshore-coach-demo` and removed
+the app and database. A follow-up check showed the group still in `Deleting`
+with only `oakshore-coach-demo-env` remaining. Before reusing the group name, verify that
+`az group exists --name rg-oakshore-coach-demo` returns `false`.
+
+1. Sign in to Azure CLI and start Docker Desktop. Load a short-lived classic
+   GHCR token into the current PowerShell process using the
+   [README’s masked prompt](../../../README.md#deploy-the-body-weight-slice). Publishing
+   needs `write:packages`; Azure needs registry pull access. Build from the
+   revision containing the tools under test. From the repository root, run:
+
+   ```powershell
+   .\infra\publish-image.ps1 -GitHubUsername '<github-user>' -Tag 'coach-demo-<revision>'
+   .\infra\deploy.ps1 -ResourceGroup 'rg-oakshore-coach-demo' `
+     -NamePrefix 'oakshore-coach-demo' `
+     -AuthenticationAuthority 'https://proficient-steam-61-staging.authkit.app' `
+     -RegistryUsername '<github-user>' -Image '<published-image-digest>'
+   ```
+
+   Both demo naming arguments are required for isolation. The script defaults
+   target production. Use the printed app URL and verify `/health` returns 200,
+   an unauthenticated POST to `/mcp` returns 401, and OAuth discovery advertises
+   the new `/mcp` URL. The demo used a separate Azure SQL database with the
+   free limit and `AutoPause`, and a Consumption app with zero minimum replicas.
+2. In WorkOS Staging, open **Connect → Configuration → MCP resource indicators**.
+   Register the new full `/mcp` URL and keep the production URL as the default.
+   Azure may assign a different hostname on recreation. Use disposable WorkOS
+   users for the demo. When signing in or reconnecting, check the selected
+   identity before granting access. WorkOS can reuse the last signed-in account.
+3. In ChatGPT, add the new URL as a separate custom MCP plugin named **Coach
+   Demo** with OAuth. In the plugin settings, connect the disposable user and
+   select **Refresh tools**. If discovery times out on the first attempt,
+   verify `/health` and retry while the app is warm. The existing
+   [Skill upload instructions](../../../README.md#create-a-macrocycle) apply
+   if the Skill needs reinstalling. In Work mode, launch the Skill from its
+   **Try in chat** action and select **Coach Demo** in the composer.
+4. Verify routing before writes. An explicitly tagged ChatGPT prompt still
+   returned populated production-like counts before the demo tool refresh.
+   Run a read-only `get_sync_status` on an empty disposable user and correlate
+   the zero-record result with a demo `POST /mcp` returning 200 in Azure logs.
+   The standard log tail can omit earlier calls. Record the request time or
+   follow the live logs. Temporarily disconnecting production helped isolate
+   the original failure, but after refreshing the demo tools the same check
+   passed with both plugins connected. Try the refresh first.
+5. Seed the recreated demo with representative synthetic Activities, strength
+   detail, current form and sync coverage for
+   [ticket 13](13-weekly-coaching-and-progress-demonstration.md). Ticket 06
+   intentionally used an empty sync history. The committed evidence covers
+   creation, and the original demo database is disposable.
