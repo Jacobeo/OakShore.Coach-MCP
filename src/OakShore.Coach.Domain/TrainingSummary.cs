@@ -3,7 +3,14 @@ namespace OakShore.Coach.Domain;
 public sealed record TrainingSummary(
     DateOnly From, DateOnly To, IReadOnlyList<ModalitySummary> Modalities,
     CardioIntensity CardioIntensity, StrengthSummary Strength, TrainingCoverage Coverage,
-    DateTimeOffset? LastSyncedAt);
+    DateTimeOffset? LastSyncedAt, Adherence? Adherence);
+
+public sealed record Adherence(int Scheduled, int Completed, int Missed, int Uncertain,
+    int InsufficientCoverage, int OmittedScheduledWorkouts, IReadOnlyList<ScheduledWorkoutAdherence> ScheduledWorkouts);
+
+public sealed record ScheduledWorkoutAdherence(ScheduledWorkout ScheduledWorkout, string Status, long? ActivityId,
+    int SameDayActivityCandidates, int SameDayScheduledWorkoutCandidates, int OtherDateActivityCandidates,
+    bool HasCompleteActivityCoverage);
 
 public sealed record ModalitySummary(string Modality, int ActivityCount, double DurationSeconds,
     double? DistanceMeters, int ActivitiesWithDistance);
@@ -37,6 +44,8 @@ public sealed record TrainingActivity(
     public const string StrengthTypeKey = "strength_training";
 
     public bool IsStrength => TypeKey == StrengthTypeKey;
+    internal string Modality => IsStrength ? "Strength" : "Cardio";
+    internal DateOnly UtcDate => DateOnly.FromDateTime(StartTimeUtc.UtcDateTime);
 }
 
 public sealed record ObservedSportProfile(SportProfile SportProfile, int Revision,
@@ -59,9 +68,10 @@ public interface ITrainingSummaryRepository
     Task<TrainingSummaryRecords> ReadAsync(string userId, DateOnly from, DateOnly to, int exerciseOffset, CancellationToken cancellationToken);
 }
 
-public sealed class TrainingSummaryService(ITrainingSummaryRepository repository)
+public sealed class TrainingSummaryService(ITrainingSummaryRepository repository, MacrocycleService macrocycles)
 {
     public const int StrengthActivityDetailLimit = 20;
+    private const int ScheduledWorkoutDetailLimit = 20;
 
     public async Task<TrainingSummary> GetAsync(string userId, DateOnly from, DateOnly to, int exerciseOffset, CancellationToken cancellationToken)
     {
@@ -93,7 +103,7 @@ public sealed class TrainingSummaryService(ITrainingSummaryRepository repository
         var syncedRanges = MergeRanges(from, to, records.SyncedRanges);
         var syncedDays = syncedRanges.Sum(range => range.To.DayNumber - range.From.DayNumber + 1);
         var backfilled = records.Activities.Where(activity => activity.Backfill is true).ToArray();
-        var backfillOutsideSync = backfilled.Select(activity => DateOnly.FromDateTime(activity.StartTimeUtc.UtcDateTime))
+        var backfillOutsideSync = backfilled.Select(activity => activity.UtcDate)
             .Distinct().Where(date => !syncedRanges.Any(range => date >= range.From && date <= range.To)).ToArray();
         var coverage = new TrainingCoverage(syncedRanges, to.DayNumber - from.DayNumber + 1 - syncedDays,
             backfilled.Length, backfillOutsideSync.Length == 0 ? null
@@ -101,8 +111,56 @@ public sealed class TrainingSummaryService(ITrainingSummaryRepository repository
             records.Activities.Count(activity => activity.Backfill is null));
         var lastSyncedAt = records.SyncedRanges.Select(range => (DateTimeOffset?)range.LastSyncedAt)
             .Concat(records.Activities.Select(activity => activity.LastSyncedAt)).Max();
+        var prescription = await macrocycles.GetScheduledWorkoutsAsync(userId, from, to, cancellationToken, includeRetired: false);
+        var adherence = AssessAdherence(prescription.Days.SelectMany(day => day.ScheduledWorkouts).ToArray(),
+            records.Activities, records.SyncedRanges);
         return new TrainingSummary(from, to, [Summarize("Cardio", cardio), Summarize("Strength", strength)],
-            cardioIntensity, strengthSummary, coverage, lastSyncedAt);
+            cardioIntensity, strengthSummary, coverage, lastSyncedAt, adherence);
+    }
+
+    private static Adherence? AssessAdherence(IReadOnlyList<ScheduledWorkout> workouts,
+        IReadOnlyList<TrainingActivity> activities, IReadOnlyList<SyncedActivityRange> syncedRanges)
+    {
+        if (workouts.Count == 0)
+            return null;
+
+        const string completed = "completed";
+        const string missed = "missed";
+        const string insufficientCoverage = "insufficientCoverage";
+        var byWorkout = workouts.ToLookup(workout => (workout.Date, workout.Modality));
+        var byActivity = activities.ToLookup(activity => (activity.UtcDate, activity.Modality));
+        var unmatchedActivitiesByModality = byActivity
+            .Where(group => byWorkout[group.Key].Count() != 1 || group.Count() != 1)
+            .SelectMany(group => group).ToLookup(activity => activity.Modality);
+
+        var results = workouts.Select(workout =>
+        {
+            var key = (workout.Date, workout.Modality);
+            var candidates = byActivity[key];
+            var activityCount = candidates.Count();
+            var workoutCount = byWorkout[key].Count();
+            var otherDateCount = activityCount == 0 ? unmatchedActivitiesByModality[workout.Modality].Count() : 0;
+            // A same-day delivery may have happened before the athlete finished training.
+            var covered = syncedRanges.Any(range => range.From <= workout.Date && workout.Date <= range.To
+                && workout.Date < DateOnly.FromDateTime(range.LastSyncedAt.UtcDateTime));
+            var status = (activityCount, workoutCount, covered, otherDateCount) switch
+            {
+                (> 1, _, _, _) or (> 0, > 1, _, _) => "multipleCandidates",
+                (_, _, false, _) => insufficientCoverage,
+                (0, _, true, > 0) => "possibleMovedWorkout",
+                (1, 1, true, _) => completed,
+                _ => missed
+            };
+            return new ScheduledWorkoutAdherence(workout, status,
+                status == completed ? candidates.Single().ActivityId : null, activityCount, workoutCount, otherDateCount, covered);
+        }).ToArray();
+
+        return new Adherence(results.Length, results.Count(result => result.Status == completed),
+            results.Count(result => result.Status == missed),
+            results.Count(result => result.Status != completed && result.Status != missed && result.Status != insufficientCoverage),
+            results.Count(result => result.Status == insufficientCoverage),
+            Math.Max(0, results.Length - ScheduledWorkoutDetailLimit),
+            results.OrderByDescending(result => result.ScheduledWorkout.Date).Take(ScheduledWorkoutDetailLimit).ToArray());
     }
 
     private static ModalitySummary Summarize(string modality, TrainingActivity[] activities)

@@ -8,6 +8,97 @@ namespace OakShore.Coach.Api.Tests;
 public sealed partial class ProfileTests
 {
     [Fact]
+    public async Task Training_summary_matches_only_unique_Activities_on_the_prescribed_UTC_date_and_modality()
+    {
+        var clock = new MutableClock(DateTimeOffset.Parse("2026-10-05T00:00:00Z"));
+        await using var host = new CoachHost(database) { Clock = clock };
+        using var owner = AthleteClient(host, "completion-adherence-owner");
+        using var other = AthleteClient(host, "Completion-adherence-owner");
+        await CallTool(owner, "set_macrocycle", new
+        {
+            plannedStartDate = "2026-10-05", plannedEndDate = "2026-10-11", goalsTargetDate = "2026-10-11",
+            goals = new[] { new { description = "Build endurance" } },
+            mesocycles = new[] { new { startDate = "2026-10-05", endDate = "2026-10-11",
+                intendedAdaptation = "Aerobic base.", progressionIntent = "Increase duration.", recoveryIntent = "Rest." } }
+        });
+        await CallTool(owner, "prescribe", new
+        {
+            weekOutline = new { startDate = "2026-10-05", endDate = "2026-10-11", order = 1, cardioCount = 3,
+                strengthCount = 4, progressionIntent = "Increase duration.", recoveryIntent = "Rest Friday.",
+                substitutionIntent = "Use the indoor bike." },
+            scheduledWorkouts = new[]
+            {
+                Workout("05", "Cardio", "Easy ride"), Workout("05", "Strength", "Squat"),
+                Workout("06", "Cardio", "Easy run"), Workout("07", "Cardio", "Intervals"),
+                Workout("08", "Strength", "Deadlift"), Workout("08", "Strength", "Bench"),
+                Workout("11", "Strength", "Strength circuit")
+            },
+            recoveryDays = new[] { "2026-10-09" }
+        });
+        var range = new { from = "2026-10-05", to = "2026-10-11" };
+        var before = await CallTool(owner, "get_training_summary", range);
+        Assert.Equal(JsonValueKind.Null, before.GetProperty("lastSyncedAt").ValueKind);
+        Assert.Equal(7, before.GetProperty("adherence").GetProperty("insufficientCoverage").GetInt32());
+
+        using var partialDay = await owner.PostAsJsonAsync("/ingest", new
+        {
+            version = 2,
+            activityRange = new { fromDate = range.from, toDate = range.from },
+            activities = Array.Empty<object>()
+        });
+        partialDay.EnsureSuccessStatusCode();
+        clock.Set(DateTimeOffset.Parse("2026-10-12T00:00:00Z"));
+        var afterPartialDay = await CallTool(owner, "get_training_summary", range);
+        Assert.Equal(0, afterPartialDay.GetProperty("adherence").GetProperty("missed").GetInt32());
+
+        using var ingested = await owner.PostAsJsonAsync("/ingest", new
+        {
+            version = 2,
+            activityRange = new { fromDate = range.from, toDate = "2026-10-09" },
+            activities = new[]
+            {
+                Activity(11, "05", "cycling"), Activity(12, "06", "running"), Activity(13, "06", "cycling"),
+                Activity(14, "08", "strength_training"), Activity(15, "09", "running")
+            }
+        });
+        ingested.EnsureSuccessStatusCode();
+
+        var summary = await CallTool(owner, "get_training_summary", range);
+        Assert.True(JsonElement.DeepEquals(summary, await CallTool(owner, "get_training_summary", range)));
+        Assert.Equal(clock.GetUtcNow(), summary.GetProperty("lastSyncedAt").GetDateTimeOffset());
+        var adherence = summary.GetProperty("adherence");
+        Assert.Equal(7, adherence.GetProperty("scheduled").GetInt32());
+        Assert.Equal(1, adherence.GetProperty("completed").GetInt32());
+        Assert.Equal(0, adherence.GetProperty("missed").GetInt32());
+        Assert.Equal(5, adherence.GetProperty("uncertain").GetInt32());
+        Assert.Equal(1, adherence.GetProperty("insufficientCoverage").GetInt32());
+        var evidence = adherence.GetProperty("scheduledWorkouts").EnumerateArray()
+            .ToDictionary(item => item.GetProperty("scheduledWorkout").GetProperty("description").GetString()!);
+        Assert.Equal(11, evidence["Easy ride"].GetProperty("activityId").GetInt64());
+        Assert.Equal("multipleCandidates", evidence["Easy run"].GetProperty("status").GetString());
+        Assert.Equal(2, evidence["Easy run"].GetProperty("sameDayActivityCandidates").GetInt32());
+        Assert.Equal("multipleCandidates", evidence["Deadlift"].GetProperty("status").GetString());
+        Assert.Equal(2, evidence["Deadlift"].GetProperty("sameDayScheduledWorkoutCandidates").GetInt32());
+        Assert.Equal("multipleCandidates", evidence["Bench"].GetProperty("status").GetString());
+        Assert.Equal("possibleMovedWorkout", evidence["Intervals"].GetProperty("status").GetString());
+        Assert.Equal(3, evidence["Intervals"].GetProperty("otherDateActivityCandidates").GetInt32());
+        Assert.Equal(JsonValueKind.Null, evidence["Intervals"].GetProperty("activityId").ValueKind);
+        Assert.Equal("insufficientCoverage", evidence["Strength circuit"].GetProperty("status").GetString());
+        Assert.False(evidence["Strength circuit"].GetProperty("hasCompleteActivityCoverage").GetBoolean());
+        Assert.Equal(4, summary.GetProperty("modalities")[0].GetProperty("activityCount").GetInt32());
+
+        var boundary = await CallTool(owner, "get_training_summary", range with { to = range.from });
+        Assert.Equal(1, boundary.GetProperty("adherence").GetProperty("missed").GetInt32());
+        var isolated = await CallTool(other, "get_training_summary", range);
+        Assert.Equal(JsonValueKind.Null, isolated.GetProperty("adherence").ValueKind);
+
+        static object Workout(string day, string modality, string description) =>
+            new { date = $"2026-10-{day}", modality, description };
+        static object Activity(long activityId, string day, string typeKey) =>
+            new { activityId, startTimeUtc = $"2026-10-{day}T00:00:00Z", typeKey, durationSeconds = 600 };
+    }
+
+    [Fact]
     public async Task Agreed_Macrocycle_revision_preserves_prescription_intent_until_re_prescribed()
     {
         var clock = new MutableClock(DateTimeOffset.Parse("2026-10-05T10:00:00Z"));

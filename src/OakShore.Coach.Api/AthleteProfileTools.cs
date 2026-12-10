@@ -143,7 +143,7 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
 
     [McpServerTool(Name = "get_training_summary", ReadOnly = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(TrainingSummary))]
-    [Description("Read recorded Activity totals by modality, Cardio times by SportProfile revision, up to 20 recent Activity strength details, per-Exercise estimated strength trends and sync coverage for inclusive UTC dates. Coverage describes delivered ActivityRanges. SportProfile times date the observed boundaries. Trends sample the requested range. Follow nextExerciseOffset for more Exercises.")]
+    [Description("Read recorded Activity totals by modality, Cardio times by SportProfile revision, up to 20 recent Activity strength details, per-Exercise estimated strength trends and sync coverage for inclusive UTC dates. Includes ScheduledWorkout completion totals and up to 20 recent ScheduledWorkout results, with uncertain matches and incomplete coverage. Coverage describes delivered ActivityRanges. SportProfile times date the observed boundaries. Trends sample the requested range. Follow nextExerciseOffset for more Exercises.")]
     public async Task<CallToolResult> GetTrainingSummary(
         [Description("First date, inclusive, in UTC as YYYY-MM-DD.")] string from,
         [Description("Last date, inclusive, in UTC as YYYY-MM-DD.")] string to,
