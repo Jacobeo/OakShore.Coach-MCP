@@ -189,7 +189,11 @@ public sealed record SavedMacrocycle(Macrocycle Macrocycle, DateTimeOffset LastS
         return this with
         {
             LastSyncedAt = savedAt,
-            Microcycles = [.. retained, microcycle with { MacrocycleRevisionIndex = revision }]
+            Microcycles = [.. retained, microcycle with
+            {
+                MacrocycleRevisionIndex = revision,
+                OutlineOnly = microcycle.ScheduledWorkouts.Count == 0
+            }]
         };
     }
 }
@@ -253,6 +257,15 @@ public sealed class MacrocycleService(IMacrocycleRepository repository, TimeProv
             .Select(entry => (DateTimeOffset?)entry.LastSyncedAt).Max();
         return ScheduledWorkoutsResponse.ForRange(from, to, microcycles, lastSyncedAt)
             with { RetiredWeeks = retiredWeeks };
+    }
+
+    internal async Task<Microcycle[]> ReadEffectiveWeeksAsync(string userId, DateOnly from, DateOnly to,
+        CancellationToken cancellationToken)
+    {
+        var saved = await repository.ReadAsync(userId, from, to, cancellationToken);
+        return saved.SelectMany(entry => entry.Microcycles)
+            .Where(week => week.RetiredFrom is null && week.WeekOutline.StartDate <= to && week.EffectiveEndDate >= from)
+            .OrderBy(week => week.WeekOutline.StartDate).ToArray();
     }
 
     private static MacrocycleResponse Locate(SavedMacrocycle saved, DateOnly date, DateOnly today)

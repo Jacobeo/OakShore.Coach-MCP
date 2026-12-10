@@ -10,9 +10,12 @@ public sealed record ScheduledWorkout(DateOnly Date, string Modality, string Des
 
 public sealed record Microcycle(WeekOutline WeekOutline, IReadOnlyList<ScheduledWorkout> ScheduledWorkouts,
     IReadOnlyList<DateOnly> RecoveryDays, DateOnly? WeekOutlineThrough = null, int MacrocycleRevisionIndex = 0,
-    DateOnly? RetiredFrom = null)
+    DateOnly? RetiredFrom = null, bool OutlineOnly = false)
 {
     internal DateOnly EffectiveEndDate => WeekOutlineThrough ?? WeekOutline.EndDate;
+
+    // Truncation can remove every workout. Keep the agreed baseline, including older zero-allocation weeks.
+    internal bool UsesAllocation => OutlineOnly || (WeekOutline.CardioCount == 0 && WeekOutline.StrengthCount == 0);
 
     internal bool Covers(DateOnly date) => RetiredFrom is null && WeekOutline.StartDate <= date && date <= EffectiveEndDate;
 
@@ -32,14 +35,15 @@ public sealed record Microcycle(WeekOutline WeekOutline, IReadOnlyList<Scheduled
         if (string.IsNullOrWhiteSpace(outline.ProgressionIntent) || string.IsNullOrWhiteSpace(outline.RecoveryIntent)
             || string.IsNullOrWhiteSpace(outline.SubstitutionIntent))
             throw new ArgumentException("Provide progression, recovery and substitution prose for the WeekOutline.");
-        if (ScheduledWorkouts.Count == 0 && RecoveryDays.Count == 0)
-            throw new ArgumentException("Provide ScheduledWorkouts or explicit recovery days.");
+        if (outline.CardioCount < 0 || outline.StrengthCount < 0)
+            throw new ArgumentException("WeekOutline modality counts must be nonnegative.");
         if (ScheduledWorkouts.Any(workout => !outline.Contains(workout.Date)
             || (workout.Modality != "Cardio" && workout.Modality != "Strength")
             || string.IsNullOrWhiteSpace(workout.Description)))
             throw new ArgumentException("Each ScheduledWorkout requires a date within the WeekOutline, a Cardio or Strength modality, and a description.");
-        if (outline.CardioCount != ScheduledWorkouts.Count(workout => workout.Modality == "Cardio")
-            || outline.StrengthCount != ScheduledWorkouts.Count(workout => workout.Modality == "Strength"))
+        if (ScheduledWorkouts.Count > 0
+            && (outline.CardioCount != ScheduledWorkouts.Count(workout => workout.Modality == "Cardio")
+                || outline.StrengthCount != ScheduledWorkouts.Count(workout => workout.Modality == "Strength")))
             throw new ArgumentException("ScheduledWorkouts must match the WeekOutline's modality counts.");
         if (RecoveryDays.Any(date => !outline.Contains(date)) || RecoveryDays.Distinct().Count() != RecoveryDays.Count
             || ScheduledWorkouts.Any(workout => RecoveryDays.Contains(workout.Date)))

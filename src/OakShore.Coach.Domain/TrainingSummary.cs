@@ -3,7 +3,19 @@ namespace OakShore.Coach.Domain;
 public sealed record TrainingSummary(
     DateOnly From, DateOnly To, IReadOnlyList<ModalitySummary> Modalities,
     CardioIntensity CardioIntensity, StrengthSummary Strength, TrainingCoverage Coverage,
-    DateTimeOffset? LastSyncedAt, Adherence? Adherence);
+    DateTimeOffset? LastSyncedAt, Adherence? Adherence, AdherenceBaselines AdherenceBaselines);
+
+public sealed record AdherenceBaselines(AllocationAdherence Allocation, int DaysWithoutBaseline,
+    int OmittedPeriods, IReadOnlyList<AdherencePeriod> Periods);
+
+public sealed record AllocationAdherence(int AssessedWeeks, int PartialWeeks, int WeeksWithIncompleteCoverage,
+    long AgreedCardioCount, long RecordedCardioCount, long CompletedCardioCount,
+    long AgreedStrengthCount, long RecordedStrengthCount, long CompletedStrengthCount);
+
+public sealed record AdherencePeriod(DateOnly From, DateOnly To, string Baseline,
+    int RecordedCardioCount, int RecordedStrengthCount, bool HasCompleteActivityCoverage,
+    DateOnly? WeekStartDate = null, DateOnly? WeekEndDate = null, bool? Partial = null,
+    int? AgreedCardioCount = null, int? AgreedStrengthCount = null);
 
 public sealed record Adherence(int Scheduled, int Completed, int Missed, int Uncertain,
     int InsufficientCoverage, int OmittedScheduledWorkouts, IReadOnlyList<ScheduledWorkoutAdherence> ScheduledWorkouts);
@@ -72,6 +84,10 @@ public sealed class TrainingSummaryService(ITrainingSummaryRepository repository
 {
     public const int StrengthActivityDetailLimit = 20;
     private const int ScheduledWorkoutDetailLimit = 20;
+    private const int AdherencePeriodDetailLimit = 20;
+    private const string AllocationBaseline = "allocation";
+    private const string ScheduledWorkoutBaseline = "scheduledWorkouts";
+    private const string NoBaseline = "none";
 
     public async Task<TrainingSummary> GetAsync(string userId, DateOnly from, DateOnly to, int exerciseOffset, CancellationToken cancellationToken)
     {
@@ -111,11 +127,85 @@ public sealed class TrainingSummaryService(ITrainingSummaryRepository repository
             records.Activities.Count(activity => activity.Backfill is null));
         var lastSyncedAt = records.SyncedRanges.Select(range => (DateTimeOffset?)range.LastSyncedAt)
             .Concat(records.Activities.Select(activity => activity.LastSyncedAt)).Max();
-        var prescription = await macrocycles.GetScheduledWorkoutsAsync(userId, from, to, cancellationToken, includeRetired: false);
-        var adherence = AssessAdherence(prescription.Days.SelectMany(day => day.ScheduledWorkouts).ToArray(),
-            records.Activities, records.SyncedRanges);
+        var weeks = await macrocycles.ReadEffectiveWeeksAsync(userId, from, to, cancellationToken);
+        var periods = CompareBaselines(from, to, weeks, records.Activities, records.SyncedRanges);
+        var allocationDates = periods.Where(period => period.Baseline == AllocationBaseline)
+            .SelectMany(period => Enumerable.Range(period.From.DayNumber, period.To.DayNumber - period.From.DayNumber + 1))
+            .ToHashSet();
+        var adherence = AssessAdherence(weeks.SelectMany(week => week.ScheduledWorkouts)
+            .Where(workout => from <= workout.Date && workout.Date <= to).ToArray(),
+            records.Activities.Where(activity => !allocationDates.Contains(activity.UtcDate.DayNumber)).ToArray(),
+            records.SyncedRanges);
         return new TrainingSummary(from, to, [Summarize("Cardio", cardio), Summarize("Strength", strength)],
-            cardioIntensity, strengthSummary, coverage, lastSyncedAt, adherence);
+            cardioIntensity, strengthSummary, coverage, lastSyncedAt, adherence, SummarizeBaselines(periods));
+    }
+
+    private static IReadOnlyList<AdherencePeriod> CompareBaselines(DateOnly from, DateOnly to,
+        IReadOnlyList<Microcycle> weeks, IReadOnlyList<TrainingActivity> activities, IReadOnlyList<SyncedActivityRange> syncedRanges)
+    {
+        var completeRanges = MergeRanges(from, to, syncedRanges.Select(range =>
+        {
+            var deliveryDay = DateOnly.FromDateTime(range.LastSyncedAt.UtcDateTime).DayNumber;
+            return (Range: range, LastCompleteDay: Math.Min(range.To.DayNumber, deliveryDay - 1));
+        }).Where(item => item.LastCompleteDay >= Math.Max(from.DayNumber, item.Range.From.DayNumber))
+            .Select(item => item.Range with { To = DateOnly.FromDayNumber(item.LastCompleteDay) }).ToArray());
+        var orderedActivities = activities.OrderBy(activity => activity.UtcDate).ToArray();
+        var activityIndex = 0;
+        var periods = new List<AdherencePeriod>();
+        var nextDay = from.DayNumber;
+        foreach (var week in weeks)
+        {
+            var outline = week.WeekOutline;
+            var start = outline.StartDate < from ? from : outline.StartDate;
+            var end = week.EffectiveEndDate > to ? to : week.EffectiveEndDate;
+            if (nextDay < start.DayNumber)
+                AddPeriod(DateOnly.FromDayNumber(nextDay), start.AddDays(-1), NoBaseline);
+
+            if (week.UsesAllocation)
+                AddPeriod(start, end, AllocationBaseline, outline);
+            else
+                AddPeriod(start, end, ScheduledWorkoutBaseline);
+            nextDay = end.DayNumber + 1;
+        }
+        if (nextDay <= to.DayNumber)
+            AddPeriod(DateOnly.FromDayNumber(nextDay), to, NoBaseline);
+        return periods;
+
+        void AddPeriod(DateOnly start, DateOnly end, string baseline, WeekOutline? outline = null)
+        {
+            var cardio = 0;
+            var strength = 0;
+            while (activityIndex < orderedActivities.Length && orderedActivities[activityIndex].UtcDate <= end)
+            {
+                if (orderedActivities[activityIndex++].IsStrength)
+                    strength++;
+                else
+                    cardio++;
+            }
+            periods.Add(new(start, end, baseline, cardio, strength,
+                completeRanges.Any(range => range.From <= start && end <= range.To),
+                outline?.StartDate, outline?.EndDate,
+                outline is null ? null : start != outline.StartDate || end != outline.EndDate,
+                outline?.CardioCount, outline?.StrengthCount));
+        }
+    }
+
+    private static AdherenceBaselines SummarizeBaselines(IReadOnlyList<AdherencePeriod> periods)
+    {
+        var allocations = periods.Where(period => period.Baseline == AllocationBaseline).ToArray();
+        var assessed = allocations.Where(period => period.Partial == false && period.HasCompleteActivityCoverage).ToArray();
+        var totals = new AllocationAdherence(assessed.Length, allocations.Count(period => period.Partial == true),
+            allocations.Count(period => !period.HasCompleteActivityCoverage),
+            assessed.Sum(period => (long)period.AgreedCardioCount!.Value),
+            assessed.Sum(period => (long)period.RecordedCardioCount),
+            assessed.Sum(period => (long)Math.Min(period.AgreedCardioCount!.Value, period.RecordedCardioCount)),
+            assessed.Sum(period => (long)period.AgreedStrengthCount!.Value),
+            assessed.Sum(period => (long)period.RecordedStrengthCount),
+            assessed.Sum(period => (long)Math.Min(period.AgreedStrengthCount!.Value, period.RecordedStrengthCount)));
+        return new(totals, periods.Where(period => period.Baseline == NoBaseline)
+            .Sum(period => period.To.DayNumber - period.From.DayNumber + 1),
+            Math.Max(0, periods.Count - AdherencePeriodDetailLimit),
+            periods.TakeLast(AdherencePeriodDetailLimit).ToArray());
     }
 
     private static Adherence? AssessAdherence(IReadOnlyList<ScheduledWorkout> workouts,

@@ -69,10 +69,10 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
 
     [McpServerTool(Name = "prescribe", ReadOnly = false, Destructive = false, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(ScheduledWorkoutsResponse))]
-    [Description("Save the client-authored WeekOutline and Microcycle together when the athlete asks to prescribe or revise the week. That request authorizes this save. Read active Constraints with get_athlete_profile and the Mesocycle intent with get_macrocycle before authoring the work. Save any agreed temporary Constraint and its validity period with update_athlete_profile. Macrocycle creation and structural changes require agreement through their own workflow.")]
+    [Description("Save the agreed client-authored WeekOutline and any ScheduledWorkouts and recovery days when the athlete asks to save or revise the week. Read active Constraints with get_athlete_profile and the Mesocycle intent with get_macrocycle before authoring the work. Save any agreed temporary Constraint and its validity period with update_athlete_profile. Macrocycle creation and structural changes require agreement through their own workflow.")]
     public async Task<CallToolResult> Prescribe(
         [Description("Authored WeekOutline with inclusive YYYY-MM-DD dates, week order within its Mesocycle, Cardio and Strength workout counts for the submitted dates, and progression, recovery and substitution prose. For an existing prescription, start on the first date to replace (today UTC or later) and end on the final date of the effective week. An initial WeekOutline can start on revisionEffectiveDate when revised Macrocycle intent takes effect midweek. Earlier intent and work are retained.")] WeekOutlineInput? weekOutline,
-        [Description("Authored ScheduledWorkouts, each with a YYYY-MM-DD date, Cardio or Strength modality, and a description of the work.")] IReadOnlyList<ScheduledWorkoutInput?>? scheduledWorkouts,
+        [Description("Authored ScheduledWorkouts, each with a YYYY-MM-DD date, Cardio or Strength modality, and a description of the work. Use an empty list to save the agreed allocation without individual workouts.")] IReadOnlyList<ScheduledWorkoutInput?>? scheduledWorkouts,
         [Description("Explicit recovery dates as YYYY-MM-DD. Dates without a ScheduledWorkout or explicit recovery remain unprescribed.")] IReadOnlyList<string?>? recoveryDays,
         CancellationToken cancellationToken)
     {
@@ -143,7 +143,7 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
 
     [McpServerTool(Name = "get_training_summary", ReadOnly = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(TrainingSummary))]
-    [Description("Read recorded Activity totals by modality, Cardio times by SportProfile revision, up to 20 recent Activity strength details, per-Exercise estimated strength trends and sync coverage for inclusive UTC dates. Includes ScheduledWorkout completion totals and up to 20 recent ScheduledWorkout results, with uncertain matches and incomplete coverage. Coverage describes delivered ActivityRanges. SportProfile times date the observed boundaries. Trends sample the requested range. Follow nextExerciseOffset for more Exercises.")]
+    [Description("Read recorded Activity totals by modality, Cardio times by SportProfile revision, recent Activity strength details, per-Exercise estimated strength trends and sync coverage for inclusive UTC dates. Includes ScheduledWorkout completion totals and recent results, and WeekOutline allocation comparisons. Adherence periods identify prescribed, outline-only and no-baseline dates. Allocation totals assess full weeks with complete Activity coverage. Partial weeks show the original allocation and the recorded counts for the compared dates. Follow nextExerciseOffset for more Exercises.")]
     public async Task<CallToolResult> GetTrainingSummary(
         [Description("First date, inclusive, in UTC as YYYY-MM-DD.")] string from,
         [Description("Last date, inclusive, in UTC as YYYY-MM-DD.")] string to,
