@@ -67,23 +67,31 @@ public interface IMacrocycleRepository
         CancellationToken cancellationToken);
     Task<IReadOnlyList<SavedMacrocycle>> ReadAsync(string userId, DateOnly from, DateOnly to,
         CancellationToken cancellationToken);
-    Task AddPrescriptionAsync(string userId, Microcycle microcycle,
+    Task SavePrescriptionAsync(string userId, Microcycle microcycle,
         DateTimeOffset lastSyncedAt, CancellationToken cancellationToken);
 }
 
 public sealed record SavedMacrocycle(Macrocycle Macrocycle, DateTimeOffset LastSyncedAt,
     IReadOnlyList<Microcycle> Microcycles)
 {
-    public SavedMacrocycle AddPrescription(Microcycle microcycle, DateTimeOffset savedAt)
+    public SavedMacrocycle SavePrescription(Microcycle microcycle, DateTimeOffset savedAt)
     {
         var outline = microcycle.WeekOutline;
         var week = Macrocycle.WeekAt(outline.StartDate);
-        if (outline.StartDate != week.Start || outline.EndDate != week.End || outline.Order != week.Order)
+        if (outline.EndDate != week.End || outline.Order != week.Order)
             throw new ArgumentException("The WeekOutline dates and order must match its calendar week within the effective Mesocycle.");
-        if (Microcycles.Any(item => item.WeekOutline.StartDate <= outline.EndDate
-            && item.WeekOutline.EndDate >= outline.StartDate))
-            throw new ArgumentException("An existing WeekOutline overlaps the prescribed dates.");
-        return this with { LastSyncedAt = savedAt, Microcycles = [.. Microcycles, microcycle] };
+
+        var overlaps = Microcycles.Any(item => item.WeekOutline.StartDate <= outline.EndDate
+            && item.EffectiveEndDate >= outline.StartDate);
+        if (outline.StartDate != week.Start && !overlaps)
+            throw new ArgumentException("An initial WeekOutline must start on the first date of its calendar week within the effective Mesocycle.");
+        if (overlaps && outline.StartDate < DateOnly.FromDateTime(savedAt.UtcDateTime))
+            throw new ArgumentException("A revision must start today (UTC) or later to preserve past prescriptions.");
+
+        var retained = Microcycles
+            .Where(item => item.WeekOutline.StartDate < outline.StartDate || item.WeekOutline.StartDate > outline.EndDate)
+            .Select(item => item.Covers(outline.StartDate) ? item.PreserveBefore(outline.StartDate) : item);
+        return this with { LastSyncedAt = savedAt, Microcycles = [.. retained, microcycle] };
     }
 }
 
@@ -107,7 +115,7 @@ public sealed class MacrocycleService(IMacrocycleRepository repository, TimeProv
         var saved = (await repository.ReadAsync(userId, requestedDate, requestedDate, cancellationToken)).SingleOrDefault();
         return saved is not null
             ? Locate(saved.Macrocycle, saved.LastSyncedAt, requestedDate, today, saved.Microcycles
-                .Select(microcycle => microcycle.WeekOutline).SingleOrDefault(outline => outline.Contains(requestedDate)))
+                .SingleOrDefault(microcycle => microcycle.Covers(requestedDate))?.WeekOutline)
             : new(requestedDate, "noEffectiveMacrocycle", null, null);
     }
 
@@ -117,7 +125,7 @@ public sealed class MacrocycleService(IMacrocycleRepository repository, TimeProv
         var outline = microcycle.WeekOutline;
         microcycle.ValidateWork();
         var savedAt = clock.GetUtcNow();
-        await repository.AddPrescriptionAsync(userId, microcycle, savedAt, cancellationToken);
+        await repository.SavePrescriptionAsync(userId, microcycle, savedAt, cancellationToken);
         return ScheduledWorkoutsResponse.ForRange(outline.StartDate, outline.EndDate, [microcycle], savedAt);
     }
 

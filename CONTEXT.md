@@ -146,6 +146,8 @@ _Avoid_: phase, block, month, cycle
 One dated week's agreed modality allocation and progression or recovery focus
 within a Mesocycle, established during weekly coaching before its ScheduledWorkouts
 are prescribed.
+When the remaining dates are revised, earlier dates retain their original
+WeekOutline.
 _Avoid_: microcycle, weekly schedule
 
 **Microcycle**:

@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
@@ -63,7 +64,6 @@ public sealed partial class ProfileTests
 
         var saved = await CallTool(owner, "prescribe", prescription);
         Assert.Equal(savedAt.AddHours(1), saved.GetProperty("lastSyncedAt").GetDateTimeOffset());
-        await RejectPrescription(owner, prescription with { weekOutline = outline with { progressionIntent = "Overwrite." } });
 
         await CallTool(owner, "prescribe", prescription with
         {
@@ -104,6 +104,97 @@ public sealed partial class ProfileTests
             Assert.Empty(result.GetProperty("content").EnumerateArray());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("structuredContent").GetProperty("lastSyncedAt").ValueKind);
         }
+    }
+
+    [Fact]
+    public async Task Re_prescribing_under_a_Constraint_replaces_remaining_work_and_preserves_past_intent()
+    {
+        var clock = new MutableClock(DateTimeOffset.Parse("2026-10-05T10:00:00Z"));
+        await using var host = new CoachHost(database) { Clock = clock };
+        using var owner = AthleteClient(host, "re-prescription-owner");
+        using var ingest = await owner.PostAsJsonAsync("/ingest", new
+        {
+            version = 2,
+            activityRange = new { fromDate = "2026-10-05", toDate = "2026-10-05" },
+            activities = new[] { new { activityId = 123L, startTimeUtc = "2026-10-05T08:00:00Z",
+                activityName = "Morning ride", typeKey = "cycling", durationSeconds = 1800.0, distanceMeters = 10000.0 } }
+        });
+        ingest.EnsureSuccessStatusCode();
+        await CallTool(owner, "update_athlete_profile", new { bodyWeightKg = 80m });
+        await CallTool(owner, "set_macrocycle", new
+        {
+            plannedStartDate = "2026-10-05", plannedEndDate = "2026-10-18", goalsTargetDate = "2026-10-18",
+            goals = new[] { new { description = "Build endurance" } },
+            mesocycles = new[] { new { startDate = "2026-10-05", endDate = "2026-10-18",
+                intendedAdaptation = "Aerobic base.", progressionIntent = "Build easy time.", recoveryIntent = "Rest." } }
+        });
+        var original = new
+        {
+            weekOutline = new { startDate = "2026-10-05", endDate = "2026-10-11", order = 1, cardioCount = 3,
+                strengthCount = 0, progressionIntent = "Build running time.", recoveryIntent = "Rest Tuesday.",
+                substitutionIntent = "Keep the easy effort when substituting." },
+            scheduledWorkouts = new[] { Workout("2026-10-05", "Easy bike."), Workout("2026-10-08", "Easy run."),
+                Workout("2026-10-11", "Long run.") },
+            recoveryDays = new[] { "2026-10-06" }
+        };
+        await CallTool(owner, "prescribe", original);
+        var pastOutline = await Outline("2026-10-06");
+        clock.Set(DateTimeOffset.Parse("2026-10-07T10:00:00Z"));
+        const string limitation = "Avoid running and use the two available evenings.";
+        await CallTool(owner, "update_athlete_profile", new
+        {
+            constraint = new { description = limitation, validFrom = "2026-10-07T10:00:00Z", validUntil = "2026-10-14T10:00:00Z" }
+        });
+        var reduced = original with
+        {
+            weekOutline = original.weekOutline with { startDate = "2026-10-07", cardioCount = 1,
+                progressionIntent = "Maintain aerobic time with one short ride.", recoveryIntent = "Rest Saturday." },
+            scheduledWorkouts = [Workout("2026-10-08", "Short ride.")],
+            recoveryDays = ["2026-10-10"]
+        };
+        await CallTool(owner, "prescribe", reduced);
+        var reducedDays = (await Schedule()).GetProperty("days").EnumerateArray().ToArray();
+        Assert.Equal("unprescribed", reducedDays[^1].GetProperty("status").GetString());
+        Assert.Equal(new[] { "Easy bike.", "Short ride." }, Descriptions(reducedDays));
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(reduced.weekOutline), await Outline("2026-10-08")));
+
+        var substituted = reduced with
+        {
+            weekOutline = reduced.weekOutline with { cardioCount = 2, progressionIntent = "Maintain aerobic base.",
+                substitutionIntent = "Use rides on Thursday and Sunday evenings." },
+            scheduledWorkouts = [Workout("2026-10-08", "Thursday easy ride."), Workout("2026-10-11", "Sunday steady ride.")]
+        };
+        await CallTool(owner, "prescribe", substituted);
+        await CallTool(owner, "prescribe", substituted);
+        var current = await Schedule();
+        var days = current.GetProperty("days").EnumerateArray().ToArray();
+        Assert.Equal("recovery", days[1].GetProperty("status").GetString());
+        Assert.Equal(new[] { "Easy bike.", "Thursday easy ride.", "Sunday steady ride." }, Descriptions(days));
+        Assert.True(JsonElement.DeepEquals(pastOutline, await Outline("2026-10-06")));
+        var currentOutline = await Outline("2026-10-08");
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(substituted.weekOutline), currentOutline));
+
+        clock.Set(clock.GetUtcNow().AddHours(1));
+        var rejected = (await Rpc(owner, "tools/call", new { name = "prescribe", arguments = original })).GetProperty("result");
+        Assert.True(rejected.GetProperty("isError").GetBoolean());
+        Assert.Empty(rejected.GetProperty("content").EnumerateArray());
+        Assert.True(JsonElement.DeepEquals(current, await Schedule()));
+        Assert.True(JsonElement.DeepEquals(currentOutline, await Outline("2026-10-08")));
+
+        clock.Set(DateTimeOffset.Parse("2026-10-12T10:00:00Z"));
+        var nextWeek = await CallTool(owner, "get_athlete_profile");
+        Assert.Equal(new[] { limitation }, ConstraintDescriptions(nextWeek));
+        Assert.Equal(80m, nextWeek.GetProperty("profile").GetProperty("bodyWeightKg").GetDecimal());
+        clock.Set(DateTimeOffset.Parse("2026-10-14T10:00:00Z"));
+        Assert.Empty(ConstraintDescriptions(await CallTool(owner, "get_athlete_profile")));
+
+        static ScheduledWorkoutInput Workout(string date, string description) => new(date, "Cardio", description);
+        static IEnumerable<string?> Descriptions(IEnumerable<JsonElement> days) =>
+            days.SelectMany(day => day.GetProperty("scheduledWorkouts").EnumerateArray())
+                .Select(workout => workout.GetProperty("description").GetString());
+        Task<JsonElement> Schedule() => CallTool(owner, "get_scheduled_workouts", new { from = "2026-10-05", to = "2026-10-11" });
+        async Task<JsonElement> Outline(string date) =>
+            (await CallTool(owner, "get_macrocycle", new { date })).GetProperty("weekOutline");
     }
 
     [Fact]

@@ -158,8 +158,14 @@ the available evidence and the conversation; the server does not generate them.
 
 The client discusses the limitation and its expected period with the athlete,
 then `update_athlete_profile` records the agreed Constraint with an expiry.
-Weekly coaching revises the remaining work and submits it through `prescribe`,
-preserving past intent and prescriptions.
+Weekly coaching uses the active Constraints and Mesocycle intent to author a
+revised allocation, recovery days and substitutions. For example, it could
+schedule a short indoor ride Thursday evening and an easy ride Sunday evening
+to maintain aerobic training. The client submits the revised WeekOutline and
+work through `prescribe`, starting on the first date to replace (today UTC or
+later) and ending on the last date of the week. The counts cover only those
+dates. Earlier intent and work remain readable through `get_macrocycle` and
+`get_scheduled_workouts`.
 
 A Constraint affects subsequent weekly coaching until it expires. If the
 disruption makes the remaining Mesocycles unrealistic, the client can propose

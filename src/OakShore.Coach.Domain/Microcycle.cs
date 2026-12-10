@@ -9,8 +9,20 @@ public sealed record WeekOutline(DateOnly StartDate, DateOnly EndDate, int Order
 public sealed record ScheduledWorkout(DateOnly Date, string Modality, string Description);
 
 public sealed record Microcycle(WeekOutline WeekOutline, IReadOnlyList<ScheduledWorkout> ScheduledWorkouts,
-    IReadOnlyList<DateOnly> RecoveryDays)
+    IReadOnlyList<DateOnly> RecoveryDays, DateOnly? WeekOutlineThrough = null)
 {
+    internal DateOnly EffectiveEndDate => WeekOutlineThrough ?? WeekOutline.EndDate;
+
+    internal bool Covers(DateOnly date) => WeekOutline.StartDate <= date && date <= EffectiveEndDate;
+
+    internal Microcycle PreserveBefore(DateOnly date) => this with
+    {
+        // Keep the original allocation and prose for historical readback.
+        WeekOutlineThrough = date.AddDays(-1),
+        ScheduledWorkouts = ScheduledWorkouts.Where(workout => workout.Date < date).ToArray(),
+        RecoveryDays = RecoveryDays.Where(day => day < date).ToArray()
+    };
+
     internal void ValidateWork()
     {
         var outline = WeekOutline;

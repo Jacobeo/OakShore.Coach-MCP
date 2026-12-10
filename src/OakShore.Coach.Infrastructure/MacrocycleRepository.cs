@@ -49,7 +49,7 @@ public sealed class MacrocycleRepository(AthleteProfileStore store) : IMacrocycl
         await transaction.CommitAsync(cancellationToken);
     }
 
-    public async Task AddPrescriptionAsync(string userId, Microcycle microcycle,
+    public async Task SavePrescriptionAsync(string userId, Microcycle microcycle,
         DateTimeOffset lastSyncedAt, CancellationToken cancellationToken)
     {
         await using var transaction = await store.Database.BeginTransactionAsync(cancellationToken);
@@ -63,7 +63,7 @@ public sealed class MacrocycleRepository(AthleteProfileStore store) : IMacrocycl
         if (row is null)
             throw new ArgumentException("The WeekOutline must start within an effective Macrocycle.");
 
-        var saved = Read(row).AddPrescription(microcycle, lastSyncedAt);
+        var saved = Read(row).SavePrescription(microcycle, lastSyncedAt);
         row.MicrocyclesJson = JsonSerializer.Serialize(saved.Microcycles);
         row.LastSyncedAt = saved.LastSyncedAt;
         await store.SaveChangesAsync(cancellationToken);
