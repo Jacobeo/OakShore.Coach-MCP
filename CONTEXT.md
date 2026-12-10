@@ -118,6 +118,8 @@ _Avoid_: session, planned workout, template
 
 **ScheduledWorkout**:
 A Workout assigned to a specific date, so that it can be followed on that day.
+Weekly prescription can record its date, modality and authored description
+before the Workout has step-level targets for Garmin.
 _Avoid_: calendar item, planned session, booking
 
 **TrainingPlan**:
@@ -150,6 +152,8 @@ _Avoid_: microcycle, weekly schedule
 One prescribed training week shaped by a WeekOutline, consisting of its
 ScheduledWorkouts and recovery days. It can be revised as the athlete's form or
 Constraints change.
+Recovery days are expressly agreed. A date omitted from both the
+ScheduledWorkouts and recovery days is unprescribed.
 _Avoid_: weekly plan, schedule, training week
 
 **Goal**:

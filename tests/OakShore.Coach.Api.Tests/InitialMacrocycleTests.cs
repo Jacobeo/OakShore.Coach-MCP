@@ -7,6 +7,106 @@ namespace OakShore.Coach.Api.Tests;
 public sealed partial class ProfileTests
 {
     [Fact]
+    public async Task Weekly_prescription_round_trips_authored_work_and_distinguishes_recovery_from_a_gap()
+    {
+        var savedAt = DateTimeOffset.Parse("2026-10-07T10:00:00Z");
+        var clock = new MutableClock(savedAt);
+        const string userId = "weekly-prescription-owner";
+        const string progression = "  Keep the bike steady.\nAdd time next week.  ";
+        await using var host = new CoachHost(database) { Clock = clock };
+        using var owner = AthleteClient(host, userId);
+        await CallTool(owner, "set_macrocycle", new
+        {
+            plannedStartDate = "2026-10-07", plannedEndDate = "2026-10-21", goalsTargetDate = "2026-10-21",
+            goals = new[] { new { description = "Build endurance" } },
+            mesocycles = new[]
+            {
+                new { startDate = "2026-10-07", endDate = "2026-10-18", intendedAdaptation = "Base",
+                    progressionIntent = "Add easy time.", recoveryIntent = "Rest as needed." },
+                new { startDate = "2026-10-19", endDate = "2026-10-21", intendedAdaptation = "Consolidate",
+                    progressionIntent = "Maintain.", recoveryIntent = "Rest." }
+            }
+        });
+        var outline = new { startDate = "2026-10-07", endDate = "2026-10-11", order = 1,
+            cardioCount = 1, strengthCount = 0, progressionIntent = progression, recoveryIntent = "Agree three recovery days.",
+            substitutionIntent = "Use an indoor bike if needed." };
+        var prescription = new
+        {
+            weekOutline = outline,
+            scheduledWorkouts = new[] { new { date = "2026-10-07", modality = "Cardio", description = "Bike, 55 minutes steady." } },
+            recoveryDays = new[] { "2026-10-08", "2026-10-10", "2026-10-11" }
+        };
+        clock.Set(savedAt.AddHours(1));
+        foreach (var invalid in new[]
+        {
+            prescription with { weekOutline = outline with { startDate = "2026-10-06" } },
+            prescription with { weekOutline = outline with { endDate = "2026-10-12" } },
+            prescription with { weekOutline = outline with { endDate = "2026-10-11T00:00:00" } },
+            prescription with { weekOutline = outline with { order = 2 } },
+            prescription with { weekOutline = outline with { cardioCount = 2 } },
+            prescription with { recoveryDays = ["2026-10-07"] },
+            prescription with { scheduledWorkouts = [prescription.scheduledWorkouts[0] with { description = " " }] }
+        })
+            await RejectPrescription(owner, invalid);
+        await RejectPrescription(owner, prescription with
+        {
+            weekOutline = outline with { startDate = "2026-10-12", endDate = "2026-10-19", order = 2, cardioCount = 0 },
+            scheduledWorkouts = [],
+            recoveryDays = ["2026-10-19"]
+        });
+
+        var untouched = await CallTool(owner, "get_macrocycle", new { date = "2026-10-07" });
+        Assert.Equal("absent", untouched.GetProperty("weekOutlineStatus").GetString());
+        Assert.Equal(savedAt, untouched.GetProperty("lastSyncedAt").GetDateTimeOffset());
+        var missing = await CallTool(owner, "get_scheduled_workouts", new { from = "2026-10-07", to = "2026-10-07" });
+        Assert.Equal("unprescribed", missing.GetProperty("days")[0].GetProperty("status").GetString());
+
+        var saved = await CallTool(owner, "prescribe", prescription);
+        Assert.Equal(savedAt.AddHours(1), saved.GetProperty("lastSyncedAt").GetDateTimeOffset());
+        await RejectPrescription(owner, prescription with { weekOutline = outline with { progressionIntent = "Overwrite." } });
+
+        await CallTool(owner, "prescribe", prescription with
+        {
+            weekOutline = outline with { startDate = "2026-10-19", endDate = "2026-10-21", order = 1, cardioCount = 0 },
+            scheduledWorkouts = [],
+            recoveryDays = ["2026-10-19", "2026-10-20", "2026-10-21"]
+        });
+
+        await using var reopened = new CoachHost(database) { Clock = clock };
+        using var reader = AthleteClient(reopened, userId);
+        var macrocycle = await CallTool(reader, "get_macrocycle", new { date = "2026-10-09" });
+        Assert.Equal("present", macrocycle.GetProperty("weekOutlineStatus").GetString());
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(outline), macrocycle.GetProperty("weekOutline")));
+        var schedule = await CallTool(reader, "get_scheduled_workouts", new { from = "2026-10-07", to = "2026-10-21" });
+        Assert.Equal("Bike, 55 minutes steady.", schedule.GetProperty("days")[0]
+            .GetProperty("scheduledWorkouts")[0].GetProperty("description").GetString());
+        Assert.Equal("recovery", schedule.GetProperty("days")[1].GetProperty("status").GetString());
+        Assert.Equal("unprescribed", schedule.GetProperty("days")[2].GetProperty("status").GetString());
+        Assert.Equal("unprescribed", schedule.GetProperty("days")[5].GetProperty("status").GetString());
+        Assert.Equal("2026-10-12", schedule.GetProperty("days")[5].GetProperty("date").GetString());
+        Assert.Equal("2026-10-18", schedule.GetProperty("days")[5].GetProperty("throughDate").GetString());
+        Assert.Equal("recovery", schedule.GetProperty("days")[8].GetProperty("status").GetString());
+        Assert.Equal(savedAt.AddHours(1), schedule.GetProperty("lastSyncedAt").GetDateTimeOffset());
+
+        using var other = AthleteClient(reopened, "Weekly-prescription-owner");
+        var isolated = await CallTool(other, "get_scheduled_workouts", new { from = "2026-10-07", to = "2026-10-07" });
+        Assert.Equal("unprescribed", isolated.GetProperty("days")[0].GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, isolated.GetProperty("lastSyncedAt").ValueKind);
+        var emptyRange = await CallTool(other, "get_scheduled_workouts", new { from = "0001-01-01", to = "9999-12-31" });
+        var gap = Assert.Single(emptyRange.GetProperty("days").EnumerateArray());
+        Assert.Equal("0001-01-01", gap.GetProperty("date").GetString());
+        Assert.Equal("9999-12-31", gap.GetProperty("throughDate").GetString());
+
+        static async Task RejectPrescription(HttpClient client, object arguments)
+        {
+            var result = (await Rpc(client, "tools/call", new { name = "prescribe", arguments })).GetProperty("result");
+            Assert.True(result.GetProperty("isError").GetBoolean());
+            Assert.Empty(result.GetProperty("content").EnumerateArray());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("structuredContent").GetProperty("lastSyncedAt").ValueKind);
+        }
+    }
+
+    [Fact]
     public async Task Replacement_Macrocycles_preserve_intent_and_change_direction_only_after_an_agreed_stop()
     {
         var clock = new MutableClock(DateTimeOffset.Parse("2026-10-05T10:00:00Z"));

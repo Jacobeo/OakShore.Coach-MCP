@@ -13,7 +13,7 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
 {
     [McpServerTool(Name = "get_macrocycle", ReadOnly = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(MacrocycleResponse))]
-    [Description("Read the saved Macrocycle effective on a date, its planned and effective dates, prioritized Goals and Mesocycles, and where the date falls within the Mesocycle. Reports whether a WeekOutline exists.")]
+    [Description("Read the saved Macrocycle effective on a date, its planned and effective dates, prioritized Goals and Mesocycles, and where the date falls within the Mesocycle. Returns the WeekOutline's allocation and authored intent when present.")]
     public async Task<CallToolResult> GetMacrocycle(CancellationToken cancellationToken,
         [Description("Date as YYYY-MM-DD. Defaults to today in UTC.")] string? date = null)
     {
@@ -31,7 +31,7 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
 
     [McpServerTool(Name = "set_macrocycle", ReadOnly = false, Destructive = false, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(MacrocycleResponse))]
-    [Description("Save an agreed new Macrocycle with its Goal snapshot and Mesocycle outlines. For an agreed early replacement, identify the existing Macrocycle and supply its stop date.")]
+    [Description("Save a new Macrocycle with its Goal snapshot and Mesocycle outlines after the athlete approves the full structure. For an approved early replacement, identify the existing Macrocycle and supply its agreed stop date.")]
     public async Task<CallToolResult> SetMacrocycle(
         [Description("First planned date, inclusive, as YYYY-MM-DD.")] string plannedStartDate,
         [Description("Last planned date, inclusive, as YYYY-MM-DD. Equals goalsTargetDate.")] string plannedEndDate,
@@ -57,6 +57,60 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
             var stop = stopDate is null ? null : new MacrocycleStop(
                 ParseDate(replacedMacrocycleStartDate, nameof(replacedMacrocycleStartDate)), ParseDate(stopDate, nameof(stopDate)));
             return Result(await macrocycles.SetAsync(userId, macrocycle, stop, cancellationToken));
+        }
+        catch (ArgumentException error)
+        {
+            return Error(error.Message);
+        }
+    }
+
+    [McpServerTool(Name = "prescribe", ReadOnly = false, Destructive = false, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(ScheduledWorkoutsResponse))]
+    [Description("Save the client-authored WeekOutline and Microcycle together when the athlete asks to prescribe the week. That request authorizes this save. Macrocycle creation and structural changes require agreement through their own workflow.")]
+    public async Task<CallToolResult> Prescribe(
+        [Description("Authored WeekOutline with inclusive YYYY-MM-DD dates, week order within its Mesocycle, workout counts for Cardio and Strength, and progression, recovery and substitution prose.")] WeekOutlineInput? weekOutline,
+        [Description("Authored ScheduledWorkouts, each with a YYYY-MM-DD date, Cardio or Strength modality, and a description of the work.")] IReadOnlyList<ScheduledWorkoutInput?>? scheduledWorkouts,
+        [Description("Explicit recovery dates as YYYY-MM-DD. Dates without a ScheduledWorkout or explicit recovery remain unprescribed.")] IReadOnlyList<string?>? recoveryDays,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (weekOutline is null || weekOutline.Order is null || weekOutline.CardioCount is null || weekOutline.StrengthCount is null
+                || scheduledWorkouts is null || recoveryDays is null)
+                throw new ArgumentException("Provide a WeekOutline with its order and both modality counts, ScheduledWorkouts, and recovery days.");
+            var outline = new WeekOutline(ParseDate(weekOutline.StartDate, "WeekOutline startDate"),
+                ParseDate(weekOutline.EndDate, "WeekOutline endDate"), weekOutline.Order.Value,
+                weekOutline.CardioCount.Value, weekOutline.StrengthCount.Value, weekOutline.ProgressionIntent,
+                weekOutline.RecoveryIntent, weekOutline.SubstitutionIntent);
+            var workouts = scheduledWorkouts.Select(item => item is null
+                ? throw new ArgumentException("Provide a description of each ScheduledWorkout.")
+                : new ScheduledWorkout(ParseDate(item.Date, "ScheduledWorkout date"), item.Modality, item.Description)).ToArray();
+            var microcycle = new Microcycle(outline, workouts, recoveryDays.Select(date => ParseDate(date, "Recovery date")).ToArray());
+            var userId = context.HttpContext!.User.FindFirst("sub")!.Value;
+            return Result(await macrocycles.PrescribeAsync(userId, microcycle, cancellationToken));
+        }
+        catch (ArgumentException error)
+        {
+            return Error(error.Message);
+        }
+    }
+
+    [McpServerTool(Name = "get_scheduled_workouts", ReadOnly = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(ScheduledWorkoutsResponse))]
+    [Description("Read the ScheduledWorkouts for inclusive dates. Results distinguish scheduled work, agreed recovery, and unprescribed dates. Gaps spanning several days include an inclusive throughDate. Set from and to to the same date for today's work.")]
+    public async Task<CallToolResult> GetScheduledWorkouts(
+        [Description("First date, inclusive, as YYYY-MM-DD.")] string from,
+        [Description("Last date, inclusive, as YYYY-MM-DD.")] string to,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var first = ParseDate(from, nameof(from));
+            var last = ParseDate(to, nameof(to));
+            if (first > last)
+                throw new ArgumentException("from must be no later than to.");
+            var userId = context.HttpContext!.User.FindFirst("sub")!.Value;
+            return Result(await macrocycles.GetScheduledWorkoutsAsync(userId, first, last, cancellationToken));
         }
         catch (ArgumentException error)
         {
@@ -180,3 +234,8 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
 
 public sealed record MesocycleInput(string StartDate, string EndDate, string IntendedAdaptation,
     string ProgressionIntent, string RecoveryIntent);
+
+public sealed record WeekOutlineInput(string StartDate, string EndDate, int? Order, int? CardioCount,
+    int? StrengthCount, string ProgressionIntent, string RecoveryIntent, string SubstitutionIntent);
+
+public sealed record ScheduledWorkoutInput(string Date, string Modality, string Description);

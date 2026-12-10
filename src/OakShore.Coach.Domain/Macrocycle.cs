@@ -10,6 +10,18 @@ public sealed record Macrocycle(DateOnly PlannedStartDate, DateOnly PlannedEndDa
 {
     internal DateOnly EffectiveEndDate => StopDate ?? PlannedEndDate;
 
+    internal (Mesocycle Mesocycle, DateOnly Start, DateOnly End, int Order) WeekAt(DateOnly date)
+    {
+        var mesocycle = Mesocycles.Single(item => item.StartDate <= date && date <= item.EndDate);
+        var monday = MondayDayNumber(date);
+        var firstMonday = MondayDayNumber(mesocycle.StartDate);
+        return (mesocycle, DateOnly.FromDayNumber(Math.Max(monday, mesocycle.StartDate.DayNumber)),
+            DateOnly.FromDayNumber(Math.Min(monday + 6, Math.Min(mesocycle.EndDate.DayNumber, EffectiveEndDate.DayNumber))),
+            (monday - firstMonday) / 7 + 1);
+    }
+
+    private static int MondayDayNumber(DateOnly date) => date.DayNumber - ((int)date.DayOfWeek + 6) % 7;
+
     internal void Validate()
     {
         if (PlannedStartDate > PlannedEndDate || PlannedEndDate != GoalsTargetDate)
@@ -42,7 +54,8 @@ public sealed record Macrocycle(DateOnly PlannedStartDate, DateOnly PlannedEndDa
 
 public sealed record MacrocycleResponse(DateOnly Date, string Status, Macrocycle? Macrocycle,
     DateTimeOffset? LastSyncedAt, Mesocycle? Mesocycle = null, int? ElapsedDays = null, int? MesocycleWeek = null,
-    DateOnly? WeekStartDate = null, DateOnly? WeekEndDate = null, string? WeekOutlineStatus = null)
+    DateOnly? WeekStartDate = null, DateOnly? WeekEndDate = null, string? WeekOutlineStatus = null,
+    WeekOutline? WeekOutline = null)
 {
     public DateOnly? EffectiveStartDate => Macrocycle?.PlannedStartDate;
     public DateOnly? EffectiveEndDate => Macrocycle?.EffectiveEndDate;
@@ -52,8 +65,26 @@ public interface IMacrocycleRepository
 {
     Task AddAsync(string userId, Macrocycle macrocycle, MacrocycleStop? stop, DateTimeOffset lastSyncedAt,
         CancellationToken cancellationToken);
-    Task<(Macrocycle Macrocycle, DateTimeOffset LastSyncedAt)?> FindAsync(string userId, DateOnly date,
+    Task<IReadOnlyList<SavedMacrocycle>> ReadAsync(string userId, DateOnly from, DateOnly to,
         CancellationToken cancellationToken);
+    Task AddPrescriptionAsync(string userId, Microcycle microcycle,
+        DateTimeOffset lastSyncedAt, CancellationToken cancellationToken);
+}
+
+public sealed record SavedMacrocycle(Macrocycle Macrocycle, DateTimeOffset LastSyncedAt,
+    IReadOnlyList<Microcycle> Microcycles)
+{
+    public SavedMacrocycle AddPrescription(Microcycle microcycle, DateTimeOffset savedAt)
+    {
+        var outline = microcycle.WeekOutline;
+        var week = Macrocycle.WeekAt(outline.StartDate);
+        if (outline.StartDate != week.Start || outline.EndDate != week.End || outline.Order != week.Order)
+            throw new ArgumentException("The WeekOutline dates and order must match its calendar week within the effective Mesocycle.");
+        if (Microcycles.Any(item => item.WeekOutline.StartDate <= outline.EndDate
+            && item.WeekOutline.EndDate >= outline.StartDate))
+            throw new ArgumentException("An existing WeekOutline overlaps the prescribed dates.");
+        return this with { LastSyncedAt = savedAt, Microcycles = [.. Microcycles, microcycle] };
+    }
 }
 
 public sealed class MacrocycleService(IMacrocycleRepository repository, TimeProvider clock)
@@ -73,25 +104,43 @@ public sealed class MacrocycleService(IMacrocycleRepository repository, TimeProv
     {
         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
         var requestedDate = date ?? today;
-        var saved = await repository.FindAsync(userId, requestedDate, cancellationToken);
-        return saved is { } entry
-            ? Locate(entry.Macrocycle, entry.LastSyncedAt, requestedDate, today)
+        var saved = (await repository.ReadAsync(userId, requestedDate, requestedDate, cancellationToken)).SingleOrDefault();
+        return saved is not null
+            ? Locate(saved.Macrocycle, saved.LastSyncedAt, requestedDate, today, saved.Microcycles
+                .Select(microcycle => microcycle.WeekOutline).SingleOrDefault(outline => outline.Contains(requestedDate)))
             : new(requestedDate, "noEffectiveMacrocycle", null, null);
     }
 
-    private static MacrocycleResponse Locate(Macrocycle macrocycle, DateTimeOffset lastSyncedAt, DateOnly date, DateOnly today)
+    public async Task<ScheduledWorkoutsResponse> PrescribeAsync(string userId, Microcycle microcycle,
+        CancellationToken cancellationToken)
     {
-        var mesocycle = macrocycle.Mesocycles.Single(item => item.StartDate <= date && date <= item.EndDate);
-        var elapsed = date.DayNumber - mesocycle.StartDate.DayNumber;
-        var monday = MondayDayNumber(date);
-        var firstMonday = MondayDayNumber(mesocycle.StartDate);
-        var status = today < macrocycle.PlannedStartDate ? "future"
-            : today > macrocycle.EffectiveEndDate ? "historical" : "current";
-        return new(date, status, macrocycle, lastSyncedAt, mesocycle, elapsed, (monday - firstMonday) / 7 + 1,
-            DateOnly.FromDayNumber(Math.Max(monday, mesocycle.StartDate.DayNumber)),
-            DateOnly.FromDayNumber(Math.Min(monday + 6, Math.Min(mesocycle.EndDate.DayNumber,
-                macrocycle.EffectiveEndDate.DayNumber))), "absent");
+        var outline = microcycle.WeekOutline;
+        microcycle.ValidateWork();
+        var savedAt = clock.GetUtcNow();
+        await repository.AddPrescriptionAsync(userId, microcycle, savedAt, cancellationToken);
+        return ScheduledWorkoutsResponse.ForRange(outline.StartDate, outline.EndDate, [microcycle], savedAt);
     }
 
-    private static int MondayDayNumber(DateOnly date) => date.DayNumber - ((int)date.DayOfWeek + 6) % 7;
+    public async Task<ScheduledWorkoutsResponse> GetScheduledWorkoutsAsync(string userId, DateOnly from, DateOnly to,
+        CancellationToken cancellationToken)
+    {
+        var saved = await repository.ReadAsync(userId, from, to, cancellationToken);
+        var microcycles = saved.SelectMany(entry => entry.Microcycles.Select(microcycle => new Microcycle(
+            microcycle.WeekOutline,
+            microcycle.ScheduledWorkouts.Where(workout => workout.Date <= entry.Macrocycle.EffectiveEndDate).ToArray(),
+            microcycle.RecoveryDays.Where(date => date <= entry.Macrocycle.EffectiveEndDate).ToArray())));
+        return ScheduledWorkoutsResponse.ForRange(from, to, microcycles,
+            saved.Select(entry => (DateTimeOffset?)entry.LastSyncedAt).Max());
+    }
+
+    private static MacrocycleResponse Locate(Macrocycle macrocycle, DateTimeOffset lastSyncedAt, DateOnly date, DateOnly today,
+        WeekOutline? weekOutline = null)
+    {
+        var (mesocycle, weekStart, weekEnd, weekOrder) = macrocycle.WeekAt(date);
+        var elapsed = date.DayNumber - mesocycle.StartDate.DayNumber;
+        var status = today < macrocycle.PlannedStartDate ? "future"
+            : today > macrocycle.EffectiveEndDate ? "historical" : "current";
+        return new(date, status, macrocycle, lastSyncedAt, mesocycle, elapsed, weekOrder,
+            weekStart, weekEnd, weekOutline is null ? "absent" : "present", weekOutline);
+    }
 }

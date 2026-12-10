@@ -49,19 +49,44 @@ public sealed class MacrocycleRepository(AthleteProfileStore store) : IMacrocycl
         await transaction.CommitAsync(cancellationToken);
     }
 
-    public async Task<(Macrocycle Macrocycle, DateTimeOffset LastSyncedAt)?> FindAsync(string userId, DateOnly date,
+    public async Task AddPrescriptionAsync(string userId, Microcycle microcycle,
+        DateTimeOffset lastSyncedAt, CancellationToken cancellationToken)
+    {
+        await using var transaction = await store.Database.BeginTransactionAsync(cancellationToken);
+        var date = microcycle.WeekOutline.StartDate;
+        // Serialize prescription writes with other prescriptions and Macrocycle stops.
+        var row = await store.Macrocycles.FromSql($"""
+            SELECT * FROM dbo.Macrocycles WITH (UPDLOCK, HOLDLOCK)
+            WHERE UserId = {userId} AND PlannedStartDate <= {date}
+                AND COALESCE(StopDate, PlannedEndDate) >= {date}
+            """).SingleOrDefaultAsync(cancellationToken);
+        if (row is null)
+            throw new ArgumentException("The WeekOutline must start within an effective Macrocycle.");
+
+        var saved = Read(row).AddPrescription(microcycle, lastSyncedAt);
+        row.MicrocyclesJson = JsonSerializer.Serialize(saved.Microcycles);
+        row.LastSyncedAt = saved.LastSyncedAt;
+        await store.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<SavedMacrocycle>> ReadAsync(string userId, DateOnly from, DateOnly to,
         CancellationToken cancellationToken)
     {
         // Keep the lookup consistent across a concurrent stop and insert.
-        var row = await store.Macrocycles.FromSql($"""
+        var rows = await store.Macrocycles.FromSql($"""
             SELECT * FROM dbo.Macrocycles WITH (HOLDLOCK)
-            WHERE UserId = {userId} AND PlannedStartDate <= {date}
-                AND COALESCE(StopDate, PlannedEndDate) >= {date}
-            """).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
-        return row is null ? null : (new Macrocycle(row.PlannedStartDate, row.PlannedEndDate, row.GoalsTargetDate,
-            JsonSerializer.Deserialize<Goal[]>(row.GoalsJson)!,
-            JsonSerializer.Deserialize<Mesocycle[]>(row.MesocyclesJson)!, row.StopDate), row.LastSyncedAt);
+            WHERE UserId = {userId} AND PlannedStartDate <= {to}
+                AND COALESCE(StopDate, PlannedEndDate) >= {from}
+            """).AsNoTracking().ToListAsync(cancellationToken);
+        return rows.Select(Read).ToArray();
     }
+
+    private static SavedMacrocycle Read(MacrocycleRow row) =>
+        new(new Macrocycle(row.PlannedStartDate, row.PlannedEndDate, row.GoalsTargetDate,
+            JsonSerializer.Deserialize<Goal[]>(row.GoalsJson)!,
+            JsonSerializer.Deserialize<Mesocycle[]>(row.MesocyclesJson)!, row.StopDate), row.LastSyncedAt,
+            row.MicrocyclesJson is null ? [] : JsonSerializer.Deserialize<Microcycle[]>(row.MicrocyclesJson)!);
 }
 
 internal sealed class MacrocycleRow
@@ -73,5 +98,6 @@ internal sealed class MacrocycleRow
     public DateOnly GoalsTargetDate { get; set; }
     public string GoalsJson { get; set; } = "";
     public string MesocyclesJson { get; set; } = "";
+    public string? MicrocyclesJson { get; set; }
     public DateTimeOffset LastSyncedAt { get; set; }
 }

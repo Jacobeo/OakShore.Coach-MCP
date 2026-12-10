@@ -17,5 +17,6 @@
     <EmbeddedResource Include="Migrations/0012_ActivityProvenance.sql" />
     <EmbeddedResource Include="Migrations/0013_Macrocycles.sql" />
     <EmbeddedResource Include="Migrations/0014_MacrocycleStopDate.sql" />
+    <EmbeddedResource Include="Migrations/0015_WeeklyPrescriptions.sql" />
   </ItemGroup>
 </Project>

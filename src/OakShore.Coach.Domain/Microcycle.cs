@@ -1,0 +1,70 @@
+namespace OakShore.Coach.Domain;
+
+public sealed record WeekOutline(DateOnly StartDate, DateOnly EndDate, int Order,
+    int CardioCount, int StrengthCount, string ProgressionIntent, string RecoveryIntent, string SubstitutionIntent)
+{
+    internal bool Contains(DateOnly date) => StartDate <= date && date <= EndDate;
+}
+
+public sealed record ScheduledWorkout(DateOnly Date, string Modality, string Description);
+
+public sealed record Microcycle(WeekOutline WeekOutline, IReadOnlyList<ScheduledWorkout> ScheduledWorkouts,
+    IReadOnlyList<DateOnly> RecoveryDays)
+{
+    internal void ValidateWork()
+    {
+        var outline = WeekOutline;
+        if (outline.StartDate > outline.EndDate || outline.Order < 1)
+            throw new ArgumentException("Provide ordered WeekOutline dates and a positive order.");
+        if (string.IsNullOrWhiteSpace(outline.ProgressionIntent) || string.IsNullOrWhiteSpace(outline.RecoveryIntent)
+            || string.IsNullOrWhiteSpace(outline.SubstitutionIntent))
+            throw new ArgumentException("Provide progression, recovery and substitution prose for the WeekOutline.");
+        if (ScheduledWorkouts.Count == 0 && RecoveryDays.Count == 0)
+            throw new ArgumentException("Provide ScheduledWorkouts or explicit recovery days.");
+        if (ScheduledWorkouts.Any(workout => !outline.Contains(workout.Date)
+            || (workout.Modality != "Cardio" && workout.Modality != "Strength")
+            || string.IsNullOrWhiteSpace(workout.Description)))
+            throw new ArgumentException("Each ScheduledWorkout requires a date within the WeekOutline, a Cardio or Strength modality, and a description.");
+        if (outline.CardioCount != ScheduledWorkouts.Count(workout => workout.Modality == "Cardio")
+            || outline.StrengthCount != ScheduledWorkouts.Count(workout => workout.Modality == "Strength"))
+            throw new ArgumentException("ScheduledWorkouts must match the WeekOutline's modality counts.");
+        if (RecoveryDays.Any(date => !outline.Contains(date)) || RecoveryDays.Distinct().Count() != RecoveryDays.Count
+            || ScheduledWorkouts.Any(workout => RecoveryDays.Contains(workout.Date)))
+            throw new ArgumentException("Recovery days must be distinct dates within the WeekOutline without ScheduledWorkouts.");
+    }
+}
+
+public sealed record ScheduledWorkoutsDay(DateOnly Date, string Status, IReadOnlyList<ScheduledWorkout> ScheduledWorkouts,
+    DateOnly? ThroughDate = null);
+
+public sealed record ScheduledWorkoutsResponse(DateOnly From, DateOnly To, IReadOnlyList<ScheduledWorkoutsDay> Days,
+    DateTimeOffset? LastSyncedAt)
+{
+    internal static ScheduledWorkoutsResponse ForRange(DateOnly from, DateOnly to, IEnumerable<Microcycle> microcycles,
+        DateTimeOffset? lastSyncedAt)
+    {
+        var weeks = microcycles.ToArray();
+        var workouts = weeks.SelectMany(week => week.ScheduledWorkouts).ToLookup(workout => workout.Date);
+        var recoveryDays = weeks.SelectMany(week => week.RecoveryDays).ToHashSet();
+        var dates = workouts.Select(group => group.Key).Concat(recoveryDays)
+            .Where(date => from <= date && date <= to).Order();
+        var days = new List<ScheduledWorkoutsDay>();
+        var nextDay = from.DayNumber;
+        foreach (var date in dates)
+        {
+            AddGap(nextDay, date.DayNumber - 1);
+            var work = workouts[date].ToArray();
+            days.Add(new(date, work.Length > 0 ? "scheduled" : "recovery", work));
+            nextDay = date.DayNumber + 1;
+        }
+        AddGap(nextDay, to.DayNumber);
+        return new(from, to, days, lastSyncedAt);
+
+        void AddGap(int start, int end)
+        {
+            if (start <= end)
+                days.Add(new(DateOnly.FromDayNumber(start), "unprescribed", [],
+                    start == end ? null : DateOnly.FromDayNumber(end)));
+        }
+    }
+}
