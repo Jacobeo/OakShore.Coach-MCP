@@ -323,11 +323,37 @@ public sealed partial class ProfileTests
             replacedMacrocycleStartDate = (string?)null, stopDate = (string?)null
         };
         var initial = draft("2026-10-05", "2026-10-18");
-        var old = await CallTool(owner, "set_macrocycle", initial);
+        await CallTool(owner, "set_macrocycle", initial);
         await CallTool(other, "set_macrocycle", initial);
+        var prescription = new
+        {
+            weekOutline = new { startDate = "2026-10-05", endDate = "2026-10-11", order = 1,
+                cardioCount = 2, strengthCount = 0, progressionIntent = "Add easy time.",
+                recoveryIntent = "Rest as needed.", substitutionIntent = "Walk indoors." },
+            scheduledWorkouts = new[]
+            {
+                new { date = "2026-10-07", modality = "Cardio", description = "Easy bike." },
+                new { date = "2026-10-10", modality = "Cardio", description = "Easy walk." }
+            },
+            recoveryDays = new[] { "2026-10-08", "2026-10-11" }
+        };
+        await CallTool(owner, "prescribe", prescription);
+        await CallTool(other, "prescribe", prescription);
+        await CallTool(owner, "prescribe", prescription with
+        {
+            weekOutline = prescription.weekOutline with
+            {
+                startDate = "2026-10-12", endDate = "2026-10-18", order = 2, cardioCount = 1
+            },
+            scheduledWorkouts = [prescription.scheduledWorkouts[0] with { date = "2026-10-13" }],
+            recoveryDays = []
+        });
+        var old = await Read(owner, "2026-10-05");
+        var scheduled = await Schedule(owner);
         var later = await CallTool(owner, "set_macrocycle", draft("2026-10-20", "2026-10-25"));
         Assert.Equal("future", later.GetProperty("status").GetString());
         Assert.True(JsonElement.DeepEquals(old, await Read(owner, "2026-10-05")));
+        Assert.True(JsonElement.DeepEquals(scheduled, await Schedule(owner)));
 
         clock.Set(DateTimeOffset.Parse("2026-10-08T10:00:00Z"));
         foreach (var invalid in new[]
@@ -349,6 +375,7 @@ public sealed partial class ProfileTests
             Assert.True(JsonElement.DeepEquals(old.GetProperty("macrocycle"), unchanged.GetProperty("macrocycle")));
             Assert.Equal(old.GetProperty("lastSyncedAt").GetDateTimeOffset(), unchanged.GetProperty("lastSyncedAt").GetDateTimeOffset());
             Assert.Equal("noEffectiveMacrocycle", (await Read(owner, "2026-10-19")).GetProperty("status").GetString());
+            Assert.True(JsonElement.DeepEquals(scheduled, await Schedule(owner)));
         }
 
         var replacement = draft("2026-10-10", "2026-10-15") with
@@ -389,8 +416,54 @@ public sealed partial class ProfileTests
         Assert.Equal("noEffectiveMacrocycle", (await Read(owner, "2026-10-16")).GetProperty("status").GetString());
         Assert.True(JsonElement.DeepEquals(later, await Read(owner, "2026-10-20")));
         Assert.Equal("2026-10-18", (await Read(other, "2026-10-10")).GetProperty("effectiveEndDate").GetString());
+        var days = (await Schedule(owner)).GetProperty("days");
+        Assert.Equal("scheduled", days[0].GetProperty("status").GetString());
+        Assert.Equal("recovery", days[1].GetProperty("status").GetString());
+        Assert.Equal("unprescribed", days[2].GetProperty("status").GetString());
+        Assert.Equal("2026-10-11", days[2].GetProperty("throughDate").GetString());
+        Assert.Equal(2, stopped.GetProperty("weekOutline").GetProperty("cardioCount").GetInt32());
+        var retired = Assert.Single((await Schedule(owner, true)).GetProperty("retiredWeeks").EnumerateArray());
+        Assert.Equal("2026-10-05", retired.GetProperty("macrocycleStartDate").GetString());
+        Assert.Equal("2026-10-09", retired.GetProperty("from").GetString());
+        Assert.Equal("2026-10-11", retired.GetProperty("to").GetString());
+        Assert.Equal("2026-10-05", retired.GetProperty("weekOutline").GetProperty("startDate").GetString());
+        Assert.Equal(2, retired.GetProperty("weekOutline").GetProperty("cardioCount").GetInt32());
+        Assert.Equal("Easy walk.", retired.GetProperty("scheduledWorkouts")[0].GetProperty("description").GetString());
+        Assert.Equal("2026-10-11", retired.GetProperty("recoveryDays")[0].GetString());
+        Assert.Empty((await Schedule(other, true)).GetProperty("retiredWeeks").EnumerateArray());
+        var replacementDates = await CallTool(owner, "get_scheduled_workouts", new
+        {
+            from = "2026-10-10", to = "2026-10-11", includeRetired = true
+        });
+        Assert.Equal("unprescribed", replacementDates.GetProperty("days")[0].GetProperty("status").GetString());
+        Assert.Single(replacementDates.GetProperty("retiredWeeks").EnumerateArray());
+        var futureWeek = await CallTool(owner, "get_scheduled_workouts", new
+        {
+            from = "2026-10-12", to = "2026-10-18", includeRetired = true
+        });
+        Assert.Equal("unprescribed", Assert.Single(futureWeek.GetProperty("days").EnumerateArray())
+            .GetProperty("status").GetString());
+        Assert.Equal("2026-10-12", Assert.Single(futureWeek.GetProperty("retiredWeeks").EnumerateArray())
+            .GetProperty("from").GetString());
+
+        await CallTool(owner, "prescribe", prescription with
+        {
+            weekOutline = prescription.weekOutline with { startDate = "2026-10-10", cardioCount = 1 },
+            scheduledWorkouts = [prescription.scheduledWorkouts[1] with { description = "New direction." }],
+            recoveryDays = ["2026-10-11"]
+        });
+        var withNewWork = await CallTool(owner, "get_scheduled_workouts", new
+        {
+            from = "2026-10-10", to = "2026-10-10", includeRetired = true
+        });
+        Assert.Equal("New direction.", withNewWork.GetProperty("days")[0]
+            .GetProperty("scheduledWorkouts")[0].GetProperty("description").GetString());
+        Assert.Equal("Easy walk.", withNewWork.GetProperty("retiredWeeks")[0]
+            .GetProperty("scheduledWorkouts")[0].GetProperty("description").GetString());
 
         static Task<JsonElement> Read(HttpClient client, string date) => CallTool(client, "get_macrocycle", new { date });
+        static Task<JsonElement> Schedule(HttpClient client, bool includeRetired = false) =>
+            CallTool(client, "get_scheduled_workouts", new { from = "2026-10-07", to = "2026-10-11", includeRetired });
     }
     [Fact]
     public async Task Initial_Macrocycles_preserve_authored_intent_across_profile_edits_and_host_recreation()

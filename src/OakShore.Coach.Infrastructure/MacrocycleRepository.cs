@@ -25,9 +25,10 @@ public sealed class MacrocycleRepository(AthleteProfileStore store) : IMacrocycl
         if (candidates.Any(row => row != stopped && (row.StopDate ?? row.PlannedEndDate) >= macrocycle.PlannedStartDate))
             throw new ArgumentException("An effective Macrocycle overlaps the planned dates.");
 
-        if (stopped is not null)
+        if (stopped is not null && stop is not null)
         {
-            stopped.StopDate = stop?.StopDate;
+            stopped.MicrocyclesJson = JsonSerializer.Serialize(Read(stopped).RetireAfter(stop.StopDate).Microcycles);
+            stopped.StopDate = stop.StopDate;
             stopped.LastSyncedAt = lastSyncedAt;
         }
         store.Macrocycles.Add(new MacrocycleRow
@@ -101,13 +102,14 @@ public sealed class MacrocycleRepository(AthleteProfileStore store) : IMacrocycl
     }
 
     public async Task<IReadOnlyList<SavedMacrocycle>> ReadAsync(string userId, DateOnly from, DateOnly to,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool includeRetired = false)
     {
         // Keep the lookup consistent across a concurrent stop and insert.
         var rows = await store.Macrocycles.FromSql($"""
             SELECT * FROM dbo.Macrocycles WITH (HOLDLOCK)
             WHERE UserId = {userId} AND PlannedStartDate <= {to}
-                AND COALESCE(StopDate, PlannedEndDate) >= {from}
+                AND (COALESCE(StopDate, PlannedEndDate) >= {from}
+                    OR ({includeRetired} = 1 AND StopDate IS NOT NULL AND MicrocyclesJson IS NOT NULL))
             """).AsNoTracking().ToListAsync(cancellationToken);
         return rows.Select(Read).ToArray();
     }
@@ -120,8 +122,9 @@ public sealed class MacrocycleRepository(AthleteProfileStore store) : IMacrocycl
                     JsonSerializer.Deserialize<Goal[]>(row.GoalsJson)!,
                     JsonSerializer.Deserialize<Mesocycle[]>(row.MesocyclesJson)!))]
             : JsonSerializer.Deserialize<MacrocycleRevision[]>(row.RevisionsJson)!;
-        return new(revisions[^1].Macrocycle with { StopDate = row.StopDate }, row.LastSyncedAt,
+        var saved = new SavedMacrocycle(revisions[^1].Macrocycle with { StopDate = row.StopDate }, row.LastSyncedAt,
             row.MicrocyclesJson is null ? [] : JsonSerializer.Deserialize<Microcycle[]>(row.MicrocyclesJson)!, revisions);
+        return row.StopDate is { } stopDate ? saved.RetireAfter(stopDate) : saved;
     }
 }
 

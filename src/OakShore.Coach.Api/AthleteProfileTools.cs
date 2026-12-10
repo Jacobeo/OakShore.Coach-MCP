@@ -104,7 +104,8 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
     public async Task<CallToolResult> GetScheduledWorkouts(
         [Description("First date, inclusive, as YYYY-MM-DD.")] string from,
         [Description("Last date, inclusive, as YYYY-MM-DD.")] string to,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [Description("Include the full retired portion of each overlapping WeekOutline, with its ScheduledWorkouts, in a separate history list.")] bool includeRetired = false)
     {
         try
         {
@@ -113,7 +114,7 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
             if (first > last)
                 throw new ArgumentException("from must be no later than to.");
             var userId = context.HttpContext!.User.FindFirst("sub")!.Value;
-            return Result(await macrocycles.GetScheduledWorkoutsAsync(userId, first, last, cancellationToken));
+            return Result(await macrocycles.GetScheduledWorkoutsAsync(userId, first, last, cancellationToken, includeRetired));
         }
         catch (ArgumentException error)
         {

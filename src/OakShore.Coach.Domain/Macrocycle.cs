@@ -70,7 +70,7 @@ public interface IMacrocycleRepository
     Task<SavedMacrocycle> ReviseAsync(string userId, MacrocycleRevision revision, DateTimeOffset lastSyncedAt,
         CancellationToken cancellationToken);
     Task<IReadOnlyList<SavedMacrocycle>> ReadAsync(string userId, DateOnly from, DateOnly to,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken, bool includeRetired = false);
     Task SavePrescriptionAsync(string userId, Microcycle microcycle,
         DateTimeOffset lastSyncedAt, CancellationToken cancellationToken);
 }
@@ -78,6 +78,32 @@ public interface IMacrocycleRepository
 public sealed record SavedMacrocycle(Macrocycle Macrocycle, DateTimeOffset LastSyncedAt,
     IReadOnlyList<Microcycle> Microcycles, IReadOnlyList<MacrocycleRevision> Revisions)
 {
+    public SavedMacrocycle RetireAfter(DateOnly stopDate)
+    {
+        var microcycles = new List<Microcycle>();
+        foreach (var week in Microcycles)
+        {
+            if (week.RetiredFrom is not null || week.EffectiveEndDate <= stopDate)
+            {
+                microcycles.Add(week);
+                continue;
+            }
+
+            var retiredFrom = stopDate.AddDays(1);
+            if (week.WeekOutline.StartDate < retiredFrom)
+                microcycles.Add(week.PreserveBefore(retiredFrom));
+            else
+                retiredFrom = week.WeekOutline.StartDate;
+            microcycles.Add(week with
+            {
+                RetiredFrom = retiredFrom,
+                ScheduledWorkouts = week.ScheduledWorkouts.Where(workout => workout.Date >= retiredFrom).ToArray(),
+                RecoveryDays = week.RecoveryDays.Where(date => date >= retiredFrom).ToArray()
+            });
+        }
+        return this with { Microcycles = microcycles };
+    }
+
     private int RevisionAt(DateOnly date)
     {
         for (var index = Revisions.Count - 1; index > 0; index--)
@@ -120,7 +146,7 @@ public sealed record SavedMacrocycle(Macrocycle Macrocycle, DateTimeOffset LastS
         if (date < Revisions[^1].EffectiveDate)
             throw new ArgumentException("The revision cannot take effect before an already agreed later revision.");
 
-        foreach (var microcycle in Microcycles)
+        foreach (var microcycle in Microcycles.Where(week => week.RetiredFrom is null))
         {
             var start = microcycle.WeekOutline.StartDate > date ? microcycle.WeekOutline.StartDate : date;
             var end = microcycle.EffectiveEndDate;
@@ -148,7 +174,7 @@ public sealed record SavedMacrocycle(Macrocycle Macrocycle, DateTimeOffset LastS
         if (outline.EndDate != week.End || outline.Order != week.Order)
             throw new ArgumentException("The WeekOutline dates and order must match its calendar week within the effective Mesocycle.");
 
-        var overlaps = Microcycles.Any(item => item.WeekOutline.StartDate <= outline.EndDate
+        var overlaps = Microcycles.Any(item => item.RetiredFrom is null && item.WeekOutline.StartDate <= outline.EndDate
             && item.EffectiveEndDate >= outline.StartDate);
         var effectiveStart = Revisions[revision].EffectiveDate;
         if (outline.StartDate != week.Start && outline.StartDate != effectiveStart && !overlaps)
@@ -157,7 +183,8 @@ public sealed record SavedMacrocycle(Macrocycle Macrocycle, DateTimeOffset LastS
             throw new ArgumentException("A revision must start today (UTC) or later to preserve past prescriptions.");
 
         var retained = Microcycles
-            .Where(item => item.WeekOutline.StartDate < outline.StartDate || item.WeekOutline.StartDate > outline.EndDate)
+            .Where(item => item.RetiredFrom is not null
+                || item.WeekOutline.StartDate < outline.StartDate || item.WeekOutline.StartDate > outline.EndDate)
             .Select(item => item.Covers(outline.StartDate) ? item.PreserveBefore(outline.StartDate) : item);
         return this with
         {
@@ -210,15 +237,22 @@ public sealed class MacrocycleService(IMacrocycleRepository repository, TimeProv
     }
 
     public async Task<ScheduledWorkoutsResponse> GetScheduledWorkoutsAsync(string userId, DateOnly from, DateOnly to,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool includeRetired)
     {
-        var saved = await repository.ReadAsync(userId, from, to, cancellationToken);
-        var microcycles = saved.SelectMany(entry => entry.Microcycles.Select(microcycle => new Microcycle(
-            microcycle.WeekOutline,
-            microcycle.ScheduledWorkouts.Where(workout => workout.Date <= entry.Macrocycle.EffectiveEndDate).ToArray(),
-            microcycle.RecoveryDays.Where(date => date <= entry.Macrocycle.EffectiveEndDate).ToArray())));
-        return ScheduledWorkoutsResponse.ForRange(from, to, microcycles,
-            saved.Select(entry => (DateTimeOffset?)entry.LastSyncedAt).Max());
+        var saved = await repository.ReadAsync(userId, from, to, cancellationToken, includeRetired);
+        var microcycles = saved.SelectMany(entry => entry.Microcycles).Where(week => week.RetiredFrom is null);
+        var retiredWeeks = includeRetired
+            ? saved.SelectMany(entry => entry.Microcycles
+                .Where(week => week.RetiredFrom <= to && week.EffectiveEndDate >= from)
+                .Select(week => new RetiredWeek(entry.Macrocycle.PlannedStartDate, week.RetiredFrom!.Value,
+                    week.EffectiveEndDate, week.WeekOutline, week.ScheduledWorkouts, week.RecoveryDays)))
+                .OrderBy(week => week.From).ThenBy(week => week.MacrocycleStartDate).ToArray()
+            : null;
+        var lastSyncedAt = saved.Where(entry => entry.Macrocycle.EffectiveEndDate >= from
+                || retiredWeeks?.Any(week => week.MacrocycleStartDate == entry.Macrocycle.PlannedStartDate) == true)
+            .Select(entry => (DateTimeOffset?)entry.LastSyncedAt).Max();
+        return ScheduledWorkoutsResponse.ForRange(from, to, microcycles, lastSyncedAt)
+            with { RetiredWeeks = retiredWeeks };
     }
 
     private static MacrocycleResponse Locate(SavedMacrocycle saved, DateOnly date, DateOnly today)

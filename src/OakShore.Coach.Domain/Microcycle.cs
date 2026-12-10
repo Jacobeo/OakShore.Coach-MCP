@@ -9,11 +9,12 @@ public sealed record WeekOutline(DateOnly StartDate, DateOnly EndDate, int Order
 public sealed record ScheduledWorkout(DateOnly Date, string Modality, string Description);
 
 public sealed record Microcycle(WeekOutline WeekOutline, IReadOnlyList<ScheduledWorkout> ScheduledWorkouts,
-    IReadOnlyList<DateOnly> RecoveryDays, DateOnly? WeekOutlineThrough = null, int MacrocycleRevisionIndex = 0)
+    IReadOnlyList<DateOnly> RecoveryDays, DateOnly? WeekOutlineThrough = null, int MacrocycleRevisionIndex = 0,
+    DateOnly? RetiredFrom = null)
 {
     internal DateOnly EffectiveEndDate => WeekOutlineThrough ?? WeekOutline.EndDate;
 
-    internal bool Covers(DateOnly date) => WeekOutline.StartDate <= date && date <= EffectiveEndDate;
+    internal bool Covers(DateOnly date) => RetiredFrom is null && WeekOutline.StartDate <= date && date <= EffectiveEndDate;
 
     internal Microcycle PreserveBefore(DateOnly date) => this with
     {
@@ -49,8 +50,11 @@ public sealed record Microcycle(WeekOutline WeekOutline, IReadOnlyList<Scheduled
 public sealed record ScheduledWorkoutsDay(DateOnly Date, string Status, IReadOnlyList<ScheduledWorkout> ScheduledWorkouts,
     DateOnly? ThroughDate = null);
 
+public sealed record RetiredWeek(DateOnly MacrocycleStartDate, DateOnly From, DateOnly To, WeekOutline WeekOutline,
+    IReadOnlyList<ScheduledWorkout> ScheduledWorkouts, IReadOnlyList<DateOnly> RecoveryDays);
+
 public sealed record ScheduledWorkoutsResponse(DateOnly From, DateOnly To, IReadOnlyList<ScheduledWorkoutsDay> Days,
-    DateTimeOffset? LastSyncedAt)
+    DateTimeOffset? LastSyncedAt, IReadOnlyList<RetiredWeek>? RetiredWeeks = null)
 {
     internal static ScheduledWorkoutsResponse ForRange(DateOnly from, DateOnly to, IEnumerable<Microcycle> microcycles,
         DateTimeOffset? lastSyncedAt)

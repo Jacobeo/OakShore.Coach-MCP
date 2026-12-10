@@ -151,6 +151,9 @@ are prescribed.
 When the remaining dates are re-prescribed, earlier dates retain their original
 WeekOutline. A structural Macrocycle revision retains a fitting WeekOutline
 under its original Macrocycle intent until the dates are re-prescribed.
+When an approved replacement stops a Macrocycle, the remaining portion of each
+WeekOutline and its work are retired. A retired week preserves the authored
+WeekOutline and the retired dates, ScheduledWorkouts and recovery days.
 _Avoid_: microcycle, weekly schedule
 
 **Microcycle**:
