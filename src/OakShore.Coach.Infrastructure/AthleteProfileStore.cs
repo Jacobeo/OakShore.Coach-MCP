@@ -142,7 +142,8 @@ public sealed class AthleteProfileStore(IConfiguration configuration) : DbContex
             "OakShore.Coach.Infrastructure.Migrations.0012_ActivityProvenance.sql",
             "OakShore.Coach.Infrastructure.Migrations.0013_Macrocycles.sql",
             "OakShore.Coach.Infrastructure.Migrations.0014_MacrocycleStopDate.sql",
-            "OakShore.Coach.Infrastructure.Migrations.0015_WeeklyPrescriptions.sql"
+            "OakShore.Coach.Infrastructure.Migrations.0015_WeeklyPrescriptions.sql",
+            "OakShore.Coach.Infrastructure.Migrations.0016_MacrocycleRevisions.sql"
         })
         {
             await using var stream = typeof(AthleteProfileStore).Assembly.GetManifestResourceStream(resource)

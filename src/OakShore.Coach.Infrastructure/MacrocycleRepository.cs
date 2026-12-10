@@ -10,13 +10,8 @@ public sealed class MacrocycleRepository(AthleteProfileStore store) : IMacrocycl
         CancellationToken cancellationToken)
     {
         await using var transaction = await store.Database.BeginTransactionAsync(cancellationToken);
-        // Lock the candidate periods and the insertion range together.
         var firstDate = stop?.StopDate ?? macrocycle.PlannedStartDate;
-        var candidates = await store.Macrocycles.FromSql($"""
-            SELECT * FROM dbo.Macrocycles WITH (UPDLOCK, HOLDLOCK)
-            WHERE UserId = {userId} AND PlannedStartDate <= {macrocycle.PlannedEndDate}
-                AND COALESCE(StopDate, PlannedEndDate) >= {firstDate}
-            """).ToListAsync(cancellationToken);
+        var candidates = await LockMacrocyclesAsync(userId, firstDate, macrocycle.PlannedEndDate, cancellationToken);
 
         MacrocycleRow? stopped = null;
         if (stop is not null)
@@ -49,12 +44,47 @@ public sealed class MacrocycleRepository(AthleteProfileStore store) : IMacrocycl
         await transaction.CommitAsync(cancellationToken);
     }
 
+    public async Task<SavedMacrocycle> ReviseAsync(string userId, MacrocycleRevision revision, DateTimeOffset lastSyncedAt,
+        CancellationToken cancellationToken)
+    {
+        await using var transaction = await store.Database.BeginTransactionAsync(cancellationToken);
+        var rows = await LockMacrocyclesAsync(userId, revision.EffectiveDate, revision.Macrocycle.PlannedEndDate,
+            cancellationToken);
+        var row = rows.SingleOrDefault(item => item.PlannedStartDate == revision.Macrocycle.PlannedStartDate)
+            ?? throw new ArgumentException("The revision date must be within the specified effective Macrocycle.");
+        var current = Read(row);
+        var revised = current.Revise(revision, lastSyncedAt);
+        if (revised != current)
+        {
+            if (rows.Any(item => item != row && item.PlannedStartDate <=
+                (revised.Macrocycle.StopDate ?? revised.Macrocycle.PlannedEndDate)
+                && (item.StopDate ?? item.PlannedEndDate) >= revision.EffectiveDate))
+                throw new ArgumentException("An effective Macrocycle overlaps the revised dates.");
+
+            row.PlannedEndDate = revised.Macrocycle.PlannedEndDate;
+            row.RevisionsJson = JsonSerializer.Serialize(revised.Revisions);
+            row.LastSyncedAt = revised.LastSyncedAt;
+            await store.SaveChangesAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return revised;
+    }
+
+    // Include gaps so concurrent writes cannot introduce overlapping effective periods.
+    private Task<List<MacrocycleRow>> LockMacrocyclesAsync(string userId, DateOnly from, DateOnly to,
+        CancellationToken cancellationToken) =>
+        store.Macrocycles.FromSql($"""
+            SELECT * FROM dbo.Macrocycles WITH (UPDLOCK, HOLDLOCK)
+            WHERE UserId = {userId} AND PlannedStartDate <= {to}
+                AND COALESCE(StopDate, PlannedEndDate) >= {from}
+            """).ToListAsync(cancellationToken);
+
     public async Task SavePrescriptionAsync(string userId, Microcycle microcycle,
         DateTimeOffset lastSyncedAt, CancellationToken cancellationToken)
     {
         await using var transaction = await store.Database.BeginTransactionAsync(cancellationToken);
         var date = microcycle.WeekOutline.StartDate;
-        // Serialize prescription writes with other prescriptions and Macrocycle stops.
+        // Serialize prescription writes with Macrocycle revisions and stops.
         var row = await store.Macrocycles.FromSql($"""
             SELECT * FROM dbo.Macrocycles WITH (UPDLOCK, HOLDLOCK)
             WHERE UserId = {userId} AND PlannedStartDate <= {date}
@@ -82,11 +112,17 @@ public sealed class MacrocycleRepository(AthleteProfileStore store) : IMacrocycl
         return rows.Select(Read).ToArray();
     }
 
-    private static SavedMacrocycle Read(MacrocycleRow row) =>
-        new(new Macrocycle(row.PlannedStartDate, row.PlannedEndDate, row.GoalsTargetDate,
-            JsonSerializer.Deserialize<Goal[]>(row.GoalsJson)!,
-            JsonSerializer.Deserialize<Mesocycle[]>(row.MesocyclesJson)!, row.StopDate), row.LastSyncedAt,
-            row.MicrocyclesJson is null ? [] : JsonSerializer.Deserialize<Microcycle[]>(row.MicrocyclesJson)!);
+    private static SavedMacrocycle Read(MacrocycleRow row)
+    {
+        var revisions = row.RevisionsJson is null
+            ? [new MacrocycleRevision(row.PlannedStartDate,
+                new Macrocycle(row.PlannedStartDate, row.PlannedEndDate, row.GoalsTargetDate,
+                    JsonSerializer.Deserialize<Goal[]>(row.GoalsJson)!,
+                    JsonSerializer.Deserialize<Mesocycle[]>(row.MesocyclesJson)!))]
+            : JsonSerializer.Deserialize<MacrocycleRevision[]>(row.RevisionsJson)!;
+        return new(revisions[^1].Macrocycle with { StopDate = row.StopDate }, row.LastSyncedAt,
+            row.MicrocyclesJson is null ? [] : JsonSerializer.Deserialize<Microcycle[]>(row.MicrocyclesJson)!, revisions);
+    }
 }
 
 internal sealed class MacrocycleRow
@@ -99,5 +135,6 @@ internal sealed class MacrocycleRow
     public string GoalsJson { get; set; } = "";
     public string MesocyclesJson { get; set; } = "";
     public string? MicrocyclesJson { get; set; }
+    public string? RevisionsJson { get; set; }
     public DateTimeOffset LastSyncedAt { get; set; }
 }

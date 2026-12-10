@@ -8,6 +8,116 @@ namespace OakShore.Coach.Api.Tests;
 public sealed partial class ProfileTests
 {
     [Fact]
+    public async Task Agreed_Macrocycle_revision_preserves_prescription_intent_until_re_prescribed()
+    {
+        var clock = new MutableClock(DateTimeOffset.Parse("2026-10-05T10:00:00Z"));
+        await using var host = new CoachHost(database) { Clock = clock };
+        using var owner = AthleteClient(host, "macrocycle-revision-owner");
+        const string originalIntent = "  Start with easy volume.\nRecover after the long ride.  ";
+        var original = new
+        {
+            plannedStartDate = "2026-10-05", plannedEndDate = "2026-10-18", goalsTargetDate = "2026-10-18",
+            goals = new[] { new { description = "Build endurance" } },
+            mesocycles = new[] { new { startDate = "2026-10-05", endDate = "2026-10-18",
+                intendedAdaptation = "Aerobic base.", progressionIntent = originalIntent, recoveryIntent = "Rest." } },
+            revisionEffectiveDate = (string?)null
+        };
+        await CallTool(owner, "set_macrocycle", original);
+        var prescription = new
+        {
+            weekOutline = new { startDate = "2026-10-05", endDate = "2026-10-11", order = 1, cardioCount = 1,
+                strengthCount = 0, progressionIntent = originalIntent, recoveryIntent = "Rest Friday.",
+                substitutionIntent = "Use the indoor bike." },
+            scheduledWorkouts = new[] { new { date = "2026-10-08", modality = "Cardio", description = "Easy ride." } },
+            recoveryDays = new[] { "2026-10-06", "2026-10-09" }
+        };
+        await CallTool(owner, "prescribe", prescription);
+        clock.Set(DateTimeOffset.Parse("2026-10-07T10:00:00Z"));
+        await CallTool(owner, "update_athlete_profile", new
+        {
+            goals = new[] { new { description = "Improve climbing" } }, goalsTargetDate = "2026-10-18"
+        });
+        Assert.Equal("Build endurance", Goal((await Read("2026-10-07")).GetProperty("macrocycle")));
+        var revised = original with
+        {
+            revisionEffectiveDate = "2026-10-07",
+            goals = [new { description = "Maintain endurance" }],
+            mesocycles = [original.mesocycles[0] with { endDate = "2026-10-11", intendedAdaptation = "Maintain aerobic fitness." },
+                original.mesocycles[0] with { startDate = "2026-10-12", intendedAdaptation = "Build again." }]
+        };
+        await CallTool(owner, "set_macrocycle", revised);
+
+        var past = await Read("2026-10-06");
+        Assert.Equal("Build endurance", Goal(past.GetProperty("macrocycle")));
+        Assert.Equal(originalIntent, past.GetProperty("mesocycle").GetProperty("progressionIntent").GetString());
+        var future = await Read("2026-10-07");
+        Assert.Equal("2026-10-07", future.GetProperty("revisionEffectiveDate").GetString());
+        Assert.Equal("Maintain endurance", Goal(future.GetProperty("macrocycle")));
+        Assert.Equal("Maintain aerobic fitness.", future.GetProperty("mesocycle").GetProperty("intendedAdaptation").GetString());
+        Assert.Equal("Build again.", (await Read("2026-10-12")).GetProperty("mesocycle").GetProperty("intendedAdaptation").GetString());
+        Assert.Equal("Build endurance", Goal(future.GetProperty("weekOutlineMacrocycle")));
+        Assert.True(JsonElement.DeepEquals(past.GetProperty("weekOutline"), future.GetProperty("weekOutline")));
+        await using var reopened = new CoachHost(database) { Clock = clock };
+        using var reader = AthleteClient(reopened, "macrocycle-revision-owner");
+        Assert.True(JsonElement.DeepEquals(future, await CallTool(reader, "get_macrocycle", new { date = "2026-10-07" })));
+        using var other = AthleteClient(reopened, "Macrocycle-revision-owner");
+        await Reject(revised, other);
+
+        clock.Set(clock.GetUtcNow().AddHours(1));
+        await CallTool(owner, "set_macrocycle", revised);
+        Assert.True(JsonElement.DeepEquals(future, await Read("2026-10-07")));
+        foreach (var invalid in new[]
+        {
+            revised with { revisionEffectiveDate = "2026-10-06" },
+            revised with { revisionEffectiveDate = "2026-10-19" },
+            revised with
+            {
+                mesocycles = [revised.mesocycles[0] with { endDate = "2026-10-10" },
+                    revised.mesocycles[1] with { startDate = "2026-10-11" }]
+            },
+            revised with
+            {
+                plannedEndDate = "2026-10-08", goalsTargetDate = "2026-10-08",
+                mesocycles = [revised.mesocycles[0] with { endDate = "2026-10-08" }]
+            }
+        })
+            await Reject(invalid, owner);
+        Assert.True(JsonElement.DeepEquals(future, await Read("2026-10-07")));
+        var scheduled = await CallTool(owner, "get_scheduled_workouts", new { from = "2026-10-08", to = "2026-10-09" });
+        Assert.Equal("Easy ride.", scheduled.GetProperty("days")[0].GetProperty("scheduledWorkouts")[0]
+            .GetProperty("description").GetString());
+        Assert.Equal("recovery", scheduled.GetProperty("days")[1].GetProperty("status").GetString());
+
+        await CallTool(owner, "prescribe", prescription with
+        {
+            weekOutline = prescription.weekOutline with { startDate = "2026-10-07" },
+            recoveryDays = ["2026-10-09"]
+        });
+        Assert.Equal(JsonValueKind.Null, (await Read("2026-10-07")).GetProperty("weekOutlineMacrocycle").ValueKind);
+        Assert.True(JsonElement.DeepEquals(past.GetProperty("weekOutline"), (await Read("2026-10-06")).GetProperty("weekOutline")));
+
+        var scheduledRevision = revised with
+        {
+            revisionEffectiveDate = "2026-10-12",
+            goals = [new { description = "Build endurance again" }]
+        };
+        await CallTool(owner, "set_macrocycle", scheduledRevision);
+        await Reject(scheduledRevision with { revisionEffectiveDate = "2026-10-09" }, owner);
+        Assert.Equal("Maintain endurance", Goal((await Read("2026-10-11")).GetProperty("macrocycle")));
+        Assert.Equal("Build endurance again", Goal((await Read("2026-10-12")).GetProperty("macrocycle")));
+
+        Task<JsonElement> Read(string date) => CallTool(owner, "get_macrocycle", new { date });
+        static string? Goal(JsonElement macrocycle) => macrocycle.GetProperty("goals")[0].GetProperty("description").GetString();
+        static async Task Reject(object arguments, HttpClient client)
+        {
+            var result = (await Rpc(client, "tools/call", new { name = "set_macrocycle", arguments })).GetProperty("result");
+            Assert.True(result.GetProperty("isError").GetBoolean());
+            Assert.Empty(result.GetProperty("content").EnumerateArray());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("structuredContent").GetProperty("lastSyncedAt").ValueKind);
+        }
+    }
+
+    [Fact]
     public async Task Weekly_prescription_round_trips_authored_work_and_distinguishes_recovery_from_a_gap()
     {
         var savedAt = DateTimeOffset.Parse("2026-10-07T10:00:00Z");

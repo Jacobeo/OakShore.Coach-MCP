@@ -9,7 +9,7 @@ public sealed record WeekOutline(DateOnly StartDate, DateOnly EndDate, int Order
 public sealed record ScheduledWorkout(DateOnly Date, string Modality, string Description);
 
 public sealed record Microcycle(WeekOutline WeekOutline, IReadOnlyList<ScheduledWorkout> ScheduledWorkouts,
-    IReadOnlyList<DateOnly> RecoveryDays, DateOnly? WeekOutlineThrough = null)
+    IReadOnlyList<DateOnly> RecoveryDays, DateOnly? WeekOutlineThrough = null, int MacrocycleRevisionIndex = 0)
 {
     internal DateOnly EffectiveEndDate => WeekOutlineThrough ?? WeekOutline.EndDate;
 

@@ -216,6 +216,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Migrations", "Migrations", 
 		src\OakShore.Coach.Infrastructure\Migrations\0013_Macrocycles.sql = src\OakShore.Coach.Infrastructure\Migrations\0013_Macrocycles.sql
 		src\OakShore.Coach.Infrastructure\Migrations\0014_MacrocycleStopDate.sql = src\OakShore.Coach.Infrastructure\Migrations\0014_MacrocycleStopDate.sql
 		src\OakShore.Coach.Infrastructure\Migrations\0015_WeeklyPrescriptions.sql = src\OakShore.Coach.Infrastructure\Migrations\0015_WeeklyPrescriptions.sql
+		src\OakShore.Coach.Infrastructure\Migrations\0016_MacrocycleRevisions.sql = src\OakShore.Coach.Infrastructure\Migrations\0016_MacrocycleRevisions.sql
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Sync", "Sync", "{C235129B-A641-43ED-941A-F524366EA99A}"

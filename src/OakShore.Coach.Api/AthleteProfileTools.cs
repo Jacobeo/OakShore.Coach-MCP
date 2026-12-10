@@ -13,7 +13,7 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
 {
     [McpServerTool(Name = "get_macrocycle", ReadOnly = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(MacrocycleResponse))]
-    [Description("Read the saved Macrocycle effective on a date, its planned and effective dates, prioritized Goals and Mesocycles, and where the date falls within the Mesocycle. Returns the WeekOutline's allocation and authored intent when present.")]
+    [Description("Read the saved Macrocycle intent effective on a date, its planned and effective dates, prioritized Goals and Mesocycles, and where the date falls within the Mesocycle. Returns the WeekOutline when present and weekOutlineMacrocycle when its prescription retains an earlier Macrocycle intent.")]
     public async Task<CallToolResult> GetMacrocycle(CancellationToken cancellationToken,
         [Description("Date as YYYY-MM-DD. Defaults to today in UTC.")] string? date = null)
     {
@@ -31,7 +31,7 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
 
     [McpServerTool(Name = "set_macrocycle", ReadOnly = false, Destructive = false, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(MacrocycleResponse))]
-    [Description("Save a new Macrocycle with its Goal snapshot and Mesocycle outlines after the athlete approves the full structure. For an approved early replacement, identify the existing Macrocycle and supply its agreed stop date.")]
+    [Description("Save a Macrocycle creation, structural revision, or early replacement after the athlete agrees to the structure. Propose a revision when a Constraint, recent training, or a prolonged gap changes what is realistic. Wait for agreement before saving. To revise the same Macrocycle, supply its original plannedStartDate, the full revised structure, and revisionEffectiveDate. Prescriptions that still fit keep their original intent. To replace a Macrocycle early, identify the existing Macrocycle and supply its agreed stop date.")]
     public async Task<CallToolResult> SetMacrocycle(
         [Description("First planned date, inclusive, as YYYY-MM-DD.")] string plannedStartDate,
         [Description("Last planned date, inclusive, as YYYY-MM-DD. Equals goalsTargetDate.")] string plannedEndDate,
@@ -40,7 +40,8 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
         [Description("Authored Mesocycles in date order, with inclusive YYYY-MM-DD dates and adaptation, progression and recovery prose.")] IReadOnlyList<MesocycleInput?> mesocycles,
         CancellationToken cancellationToken,
         [Description("For an agreed early replacement only, the planned start date of the Macrocycle to stop, as YYYY-MM-DD. Required with stopDate.")] string? replacedMacrocycleStartDate = null,
-        [Description("For an agreed early replacement only, the last effective date of the existing Macrocycle as YYYY-MM-DD. Must precede the new plannedStartDate.")] string? stopDate = null)
+        [Description("For an agreed early replacement only, the last effective date of the existing Macrocycle as YYYY-MM-DD. Must precede the new plannedStartDate.")] string? stopDate = null,
+        [Description("For an agreed revision only, the first date the revised structure applies, as YYYY-MM-DD. Must be today UTC or later, within the existing and revised Macrocycle, and no earlier than the latest agreed revision.")] string? revisionEffectiveDate = null)
     {
         try
         {
@@ -56,7 +57,9 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
                 throw new ArgumentException("Provide both replacedMacrocycleStartDate and stopDate for an early replacement.");
             var stop = stopDate is null ? null : new MacrocycleStop(
                 ParseDate(replacedMacrocycleStartDate, nameof(replacedMacrocycleStartDate)), ParseDate(stopDate, nameof(stopDate)));
-            return Result(await macrocycles.SetAsync(userId, macrocycle, stop, cancellationToken));
+            var revisionDate = revisionEffectiveDate is null ? (DateOnly?)null
+                : ParseDate(revisionEffectiveDate, nameof(revisionEffectiveDate));
+            return Result(await macrocycles.SetAsync(userId, macrocycle, stop, revisionDate, cancellationToken));
         }
         catch (ArgumentException error)
         {
@@ -68,7 +71,7 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
         UseStructuredContent = true, OutputSchemaType = typeof(ScheduledWorkoutsResponse))]
     [Description("Save the client-authored WeekOutline and Microcycle together when the athlete asks to prescribe or revise the week. That request authorizes this save. Read active Constraints with get_athlete_profile and the Mesocycle intent with get_macrocycle before authoring the work. Save any agreed temporary Constraint and its validity period with update_athlete_profile. Macrocycle creation and structural changes require agreement through their own workflow.")]
     public async Task<CallToolResult> Prescribe(
-        [Description("Authored WeekOutline with inclusive YYYY-MM-DD dates, week order within its Mesocycle, Cardio and Strength workout counts for the submitted dates, and progression, recovery and substitution prose. For an existing prescription, start on the first date to replace (today UTC or later) and end on the final date of the effective week. Earlier intent and work are retained.")] WeekOutlineInput? weekOutline,
+        [Description("Authored WeekOutline with inclusive YYYY-MM-DD dates, week order within its Mesocycle, Cardio and Strength workout counts for the submitted dates, and progression, recovery and substitution prose. For an existing prescription, start on the first date to replace (today UTC or later) and end on the final date of the effective week. An initial WeekOutline can start on revisionEffectiveDate when revised Macrocycle intent takes effect midweek. Earlier intent and work are retained.")] WeekOutlineInput? weekOutline,
         [Description("Authored ScheduledWorkouts, each with a YYYY-MM-DD date, Cardio or Strength modality, and a description of the work.")] IReadOnlyList<ScheduledWorkoutInput?>? scheduledWorkouts,
         [Description("Explicit recovery dates as YYYY-MM-DD. Dates without a ScheduledWorkout or explicit recovery remain unprescribed.")] IReadOnlyList<string?>? recoveryDays,
         CancellationToken cancellationToken)

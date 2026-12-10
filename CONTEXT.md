@@ -133,7 +133,9 @@ _Avoid_: macrocycle, program, schedule, training block
 The long-range training structure serving an ordered snapshot of Goals, highest
 priority first: a planned date range and ordered Mesocycles whose horizon follows
 the Goals' shared deadline. It can stop early, retaining its original intent and
-the date it stopped.
+the date it stopped. An agreed revision changes the remaining structure or Goal
+priorities from an effective date. Dates before that retain their original
+Macrocycle intent.
 _Avoid_: program, plan, training plan, season
 
 **Mesocycle**:
@@ -146,8 +148,9 @@ _Avoid_: phase, block, month, cycle
 One dated week's agreed modality allocation and progression or recovery focus
 within a Mesocycle, established during weekly coaching before its ScheduledWorkouts
 are prescribed.
-When the remaining dates are revised, earlier dates retain their original
-WeekOutline.
+When the remaining dates are re-prescribed, earlier dates retain their original
+WeekOutline. A structural Macrocycle revision retains a fitting WeekOutline
+under its original Macrocycle intent until the dates are re-prescribed.
 _Avoid_: microcycle, weekly schedule
 
 **Microcycle**:
