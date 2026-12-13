@@ -48,7 +48,11 @@ class ExportArchiveImportTests(unittest.TestCase):
         for activity_id in (23898645459, 24272601315, 24313465171, 24174672446):
             api_entry = next(entry for entry in LIST_ENTRIES if entry["activityId"] == activity_id)
             posted = {key: value for key, value in activities[activity_id].items() if key != "exerciseSets"}
-            self.assertEqual(activity_from_garmin(api_entry), posted)
+            measurements = {"elapsedSeconds", "movingSeconds", "averageSpeedMetersPerSecond",
+                            "averageHeartRateBpm", "peakHeartRateBpm"}
+            synced = {key: value for key, value in activity_from_garmin(api_entry).items()
+                      if key not in measurements}
+            self.assertEqual(synced, posted)
 
     def test_the_strength_activitys_fit_exercise_sets_ride_in_the_same_backfill_as_the_activity(self):
         activities = posted_activities(imported())

@@ -279,7 +279,7 @@ enable **Developer mode**. Open **ChatGPT Plugins**, add a connection named
 **Coach**, and enter
 `https://oakshore-coach-api.yellowpond-6d7fb869.northeurope.azurecontainerapps.io/mcp`
 as its server URL. ChatGPT's [MCP setup guide](https://developers.openai.com/plugins/build/app-quickstart)
-describes this flow. The connector should expose the nine tools listed in
+describes this flow. The connector should expose the ten tools listed in
 the [user guide](docs/user-guide.md#mcp-tools).
 
 The WorkOS Staging issuer advertises Client ID Metadata Document support,

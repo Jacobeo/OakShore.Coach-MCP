@@ -47,6 +47,11 @@ public sealed class IngestRepository(AthleteProfileStore store, AthleteProfileRe
             row.TypeKey = activity.TypeKey;
             row.DurationSeconds = activity.DurationSeconds;
             row.DistanceMeters = activity.DistanceMeters;
+            row.ElapsedSeconds = activity.ElapsedSeconds ?? row.ElapsedSeconds;
+            row.MovingSeconds = activity.MovingSeconds ?? row.MovingSeconds;
+            row.AverageSpeedMetersPerSecond = activity.AverageSpeedMetersPerSecond ?? row.AverageSpeedMetersPerSecond;
+            row.AverageHeartRateBpm = activity.AverageHeartRateBpm ?? row.AverageHeartRateBpm;
+            row.PeakHeartRateBpm = activity.PeakHeartRateBpm ?? row.PeakHeartRateBpm;
             row.TotalSets = activity.TotalSets;
             row.ActiveSets = activity.ActiveSets;
             row.TotalReps = activity.TotalReps;

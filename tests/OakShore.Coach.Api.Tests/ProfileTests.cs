@@ -12,6 +12,57 @@ namespace OakShore.Coach.Api.Tests;
 public sealed partial class ProfileTests(DatabaseFixture database) : IClassFixture<DatabaseFixture>
 {
     [Fact]
+    public async Task Activity_measurements_are_scoped_to_the_owner_and_survive_older_deliveries()
+    {
+        var clock = new MutableClock(DateTimeOffset.Parse("2026-10-01T10:00:00Z"));
+        await using var host = new CoachHost(database) { Clock = clock };
+        using var owner = AthleteClient(host, "activity-measurements-owner");
+        using var other = AthleteClient(host, "activity-measurements-other");
+
+        async Task Deliver(HttpClient client, string measurements, HttpStatusCode expected = HttpStatusCode.OK)
+        {
+            using var batch = new StringContent("""
+                {"version":2,"activityRange":{"fromDate":"2026-09-02","toDate":"2026-09-02"},
+                "activities":[{"activityId":51,"startTimeUtc":"2026-09-02T10:00:00Z",
+                "typeKey":"running","durationSeconds":620
+                """ + measurements + "}]}",
+                System.Text.Encoding.UTF8, "application/json");
+            using var posted = await client.PostAsync("/ingest", batch);
+            Assert.Equal(expected, posted.StatusCode);
+        }
+
+        await Deliver(owner, """
+            ,"splitSummaries":[{"latitude":55}]
+            """, HttpStatusCode.BadRequest);
+        await Deliver(owner, """
+            ,"elapsedSeconds":650.5,"movingSeconds":600.25,"averageSpeedMetersPerSecond":0,
+            "averageHeartRateBpm":137.5,"peakHeartRateBpm":172
+            """);
+        await Deliver(owner, """
+            ,"movingSeconds":null
+            """);
+
+        var ownerFreshness = clock.GetUtcNow();
+        clock.Set(ownerFreshness.AddHours(1));
+        await Deliver(other, "");
+
+        var response = await CallTool(owner, "get_activity", new { activityId = 51 });
+        Assert.Equal(ownerFreshness, response.GetProperty("lastSyncedAt").GetDateTimeOffset());
+        var activity = response.GetProperty("activity");
+        Assert.Equal(650.5, activity.GetProperty("elapsedSeconds").GetDouble());
+        Assert.Equal(600.25, activity.GetProperty("movingSeconds").GetDouble());
+        Assert.Equal(0, activity.GetProperty("averageSpeedMetersPerSecond").GetDouble());
+        Assert.Equal(137.5, activity.GetProperty("averageHeartRateBpm").GetDouble());
+        Assert.Equal(172, activity.GetProperty("peakHeartRateBpm").GetDouble());
+        Assert.False(activity.TryGetProperty("splitSummaries", out _));
+
+        var older = (await CallTool(other, "get_activity", new { activityId = 51 })).GetProperty("activity");
+        foreach (var name in new[] { "elapsedSeconds", "movingSeconds", "averageSpeedMetersPerSecond",
+                     "averageHeartRateBpm", "peakHeartRateBpm" })
+            Assert.Equal(JsonValueKind.Null, older.GetProperty(name).ValueKind);
+    }
+
+    [Fact]
     public async Task Training_summary_distinguishes_empty_sync_from_an_uncovered_period()
     {
         var clock = new MutableClock(DateTimeOffset.Parse("2026-10-01T10:00:00Z"));
@@ -372,7 +423,10 @@ public sealed partial class ProfileTests(DatabaseFixture database) : IClassFixtu
         Assert.Equal("2025-11-25", initialized.GetProperty("result").GetProperty("protocolVersion").GetString());
         var discovery = await Rpc(client, "tools/list", new { });
         var tools = discovery.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
-        Assert.Equal(9, tools.Length);
+        Assert.Equal(10, tools.Length);
+        var getActivity = Assert.Single(tools, tool => tool.GetProperty("name").GetString() == "get_activity");
+        Assert.True(getActivity.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
+        Assert.False(getActivity.GetProperty("annotations").GetProperty("openWorldHint").GetBoolean());
         var prescribe = Assert.Single(tools, tool => tool.GetProperty("name").GetString() == "prescribe");
         var getScheduledWorkouts = Assert.Single(tools, tool => tool.GetProperty("name").GetString() == "get_scheduled_workouts");
         Assert.False(prescribe.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());

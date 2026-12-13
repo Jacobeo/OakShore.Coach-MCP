@@ -13,6 +13,7 @@ illustrative. Current-form responses follow
 | --- | --- |
 | `get_athlete_profile` | Stable facts, plus active Constraints |
 | `update_athlete_profile` | Change stable facts or prioritized Goals; add a Constraint |
+| `get_activity` | One recorded Activity by Garmin ID, with measurements and freshness |
 | `get_sync_status` | Record counts, freshness and the most recent Activity summary |
 | `get_macrocycle` | Current, future or historical Macrocycle, its Mesocycles, any WeekOutlines, and where a date falls |
 | `set_macrocycle` | Save an agreed Macrocycle creation or revision, including an early replacement, while preserving history |
@@ -21,7 +22,7 @@ illustrative. Current-form responses follow
 | `get_scheduled_workouts` | Current prescribed work for a date range |
 | `prescribe` | Save client-authored WeekOutline intent and its ScheduledWorkouts |
 
-Deferred: `push_to_garmin`, and `get_activity` for one Activity's ExerciseSets.
+Deferred: `push_to_garmin` and ExerciseSets on `get_activity`.
 
 Every response carries the time its underlying data was last synced. The client
 does the coaching reasoning and submits authored structure and work. The server

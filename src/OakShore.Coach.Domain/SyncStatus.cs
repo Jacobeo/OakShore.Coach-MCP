@@ -1,5 +1,7 @@
 namespace OakShore.Coach.Domain;
 
+public sealed record ActivityResponse(Activity? Activity, DateTimeOffset? LastSyncedAt);
+
 public sealed record CollectionSyncStatus(string Name, int Count, DateTimeOffset? LastSyncedAt);
 public sealed record SyncStatusResponse(
     IReadOnlyList<CollectionSyncStatus> Collections, Activity? LatestActivity,
@@ -32,11 +34,15 @@ public sealed record LatestWellnessDay(DateOnly CalendarDate, IReadOnlyList<stri
 
 public interface ISyncStatusRepository
 {
+    Task<ActivityResponse> GetActivityAsync(string userId, long activityId, CancellationToken cancellationToken);
     Task<SyncStatusResponse> GetAsync(string userId, CancellationToken cancellationToken);
 }
 
 public sealed class SyncStatusService(ISyncStatusRepository repository)
 {
+    public Task<ActivityResponse> GetActivityAsync(string userId, long activityId, CancellationToken cancellationToken) =>
+        repository.GetActivityAsync(userId, activityId, cancellationToken);
+
     public Task<SyncStatusResponse> GetAsync(string userId, CancellationToken cancellationToken) =>
         repository.GetAsync(userId, cancellationToken);
 }

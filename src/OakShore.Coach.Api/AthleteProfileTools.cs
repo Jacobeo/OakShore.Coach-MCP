@@ -170,6 +170,18 @@ public sealed class AthleteProfileTools(AthleteProfileService profiles, SyncStat
         };
     }
 
+    [McpServerTool(Name = "get_activity", ReadOnly = true, OpenWorld = false,
+        UseStructuredContent = true, OutputSchemaType = typeof(ActivityResponse))]
+    [Description("Read one recorded Activity by ID, including elapsed and moving seconds, average speed in metres per second, average and measured peak heart rate in beats per minute, and when the Activity was last synced.")]
+    public async Task<CallToolResult> GetActivity(
+        [Description("Positive Garmin Activity ID.")] long activityId, CancellationToken cancellationToken)
+    {
+        if (activityId <= 0)
+            return Error("ActivityId must be positive.");
+        var userId = context.HttpContext!.User.FindFirst("sub")!.Value;
+        return Result(await syncStatus.GetActivityAsync(userId, activityId, cancellationToken));
+    }
+
     [McpServerTool(Name = "get_sync_status", ReadOnly = true, OpenWorld = false,
         UseStructuredContent = true, OutputSchemaType = typeof(SyncStatusResponse))]
     [Description("Read stored record counts, last sync times, the most recent Activity summary including its stored ExerciseSets or HeartRateZone times, and which kinds of daily record the latest synced day holds.")]

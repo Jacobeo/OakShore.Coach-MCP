@@ -96,6 +96,15 @@ def activity_from_garmin(entry: dict[str, Any]) -> dict[str, Any]:
         "activeSets": entry.get("activeSets"),
         "totalReps": entry.get("totalReps"),
     }
+    for field, source in (
+        ("elapsedSeconds", "elapsedDuration"),
+        ("movingSeconds", "movingDuration"),
+        ("averageSpeedMetersPerSecond", "averageSpeed"),
+        ("averageHeartRateBpm", "averageHR"),
+        ("peakHeartRateBpm", "maxHR"),
+    ):
+        if (value := entry.get(source)) is not None:
+            activity[field] = value
     return activity
 
 

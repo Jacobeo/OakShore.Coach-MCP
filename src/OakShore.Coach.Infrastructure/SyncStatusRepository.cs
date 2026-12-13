@@ -5,6 +5,13 @@ namespace OakShore.Coach.Infrastructure;
 
 public sealed class SyncStatusRepository(AthleteProfileStore store) : ISyncStatusRepository
 {
+    public async Task<ActivityResponse> GetActivityAsync(string userId, long activityId, CancellationToken cancellationToken)
+    {
+        var row = await store.Activities.AsNoTracking()
+            .SingleOrDefaultAsync(row => row.UserId == userId && row.ActivityId == activityId, cancellationToken);
+        return new ActivityResponse(row?.ToActivity(), row?.LastSyncedAt);
+    }
+
     public async Task<SyncStatusResponse> GetAsync(string userId, CancellationToken cancellationToken)
     {
         var profile = await store.AthleteProfiles.AsNoTracking()
@@ -16,15 +23,8 @@ public sealed class SyncStatusRepository(AthleteProfileStore store) : ISyncStatu
         var latest = await store.Activities.AsNoTracking()
             .Where(row => row.UserId == userId)
             .OrderByDescending(row => row.StartTimeUtc).ThenByDescending(row => row.ActivityId)
-            .Select(row => new
-            {
-                Activity = new Activity(row.ActivityId, row.StartTimeUtc, row.TypeKey, row.DurationSeconds,
-                    row.DistanceMeters, row.TotalSets, row.ActiveSets, row.TotalReps, row.ActivityName),
-                row.SportProfileName,
-                row.SportProfileRevision
-            })
             .FirstOrDefaultAsync(cancellationToken);
-        var latestActivity = latest?.Activity;
+        var latestActivity = latest?.ToActivity();
         var exerciseSetCount = await store.ExerciseSets.AsNoTracking()
             .CountAsync(row => row.UserId == userId, cancellationToken);
         IReadOnlyList<ExerciseSet> latestExerciseSets = latestActivity is null ? []
@@ -39,7 +39,7 @@ public sealed class SyncStatusRepository(AthleteProfileStore store) : ISyncStatu
         CardioDetail? latestCardioDetail = null;
         IReadOnlyList<TimeInHeartRateZone> latestTimes = latest is null ? []
             : await store.TimeInHeartRateZones.AsNoTracking()
-                .Where(row => row.UserId == userId && row.ActivityId == latest.Activity.ActivityId)
+                .Where(row => row.UserId == userId && row.ActivityId == latest.ActivityId)
                 .OrderBy(row => row.ZoneNumber)
                 .Select(row => new TimeInHeartRateZone(row.ZoneNumber, row.Seconds))
                 .ToArrayAsync(cancellationToken);

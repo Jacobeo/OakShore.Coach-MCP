@@ -282,6 +282,21 @@ class ActivitySyncTests(unittest.TestCase):
         self.assertEqual("strength_training", first["typeKey"])
         self.assertEqual(14, first["totalSets"])
         self.assertEqual(82, first["totalReps"])
+        self.assertEqual({
+            "elapsedSeconds": 2820.406982421875,
+            "movingSeconds": 685.2000122070312,
+            "averageSpeedMetersPerSecond": 0.0,
+            "averageHeartRateBpm": 87.0,
+            "peakHeartRateBpm": 124.0,
+        }, {key: first[key] for key in (
+            "elapsedSeconds", "movingSeconds", "averageSpeedMetersPerSecond",
+            "averageHeartRateBpm", "peakHeartRateBpm")})
+        self.assertEqual({
+            "activityId", "activityName", "startTimeUtc", "typeKey", "durationSeconds",
+            "distanceMeters", "totalSets", "activeSets", "totalReps", "exerciseSets",
+            "elapsedSeconds", "movingSeconds", "averageSpeedMetersPerSecond",
+            "averageHeartRateBpm", "peakHeartRateBpm",
+        }, first.keys())
         for activity in activities:
             if activity["activityId"] in STRENGTH_IDS:
                 self.assertIn("exerciseSets", activity)

@@ -11,7 +11,12 @@ public sealed record Activity(
     int? TotalSets,
     int? ActiveSets,
     int? TotalReps,
-    string? ActivityName);
+    string? ActivityName,
+    double? ElapsedSeconds = null,
+    double? MovingSeconds = null,
+    double? AverageSpeedMetersPerSecond = null,
+    double? AverageHeartRateBpm = null,
+    double? PeakHeartRateBpm = null);
 
 public sealed record ActivityInput(
     long ActivityId,
@@ -24,7 +29,12 @@ public sealed record ActivityInput(
     int? TotalReps = null,
     string? ActivityName = null,
     IReadOnlyList<ExerciseSetInput?>? ExerciseSets = null,
-    IReadOnlyList<TimeInHeartRateZoneInput?>? TimeInHeartRateZones = null)
+    IReadOnlyList<TimeInHeartRateZoneInput?>? TimeInHeartRateZones = null,
+    double? ElapsedSeconds = null,
+    double? MovingSeconds = null,
+    double? AverageSpeedMetersPerSecond = null,
+    double? AverageHeartRateBpm = null,
+    double? PeakHeartRateBpm = null)
 {
     public Activity ToActivity()
     {
@@ -44,6 +54,11 @@ public sealed record ActivityInput(
             throw new ArgumentException("Activity strength totals must be nonnegative and activeSets cannot exceed totalSets.");
         if (ActivityName is not null && (ActivityName.Length > 500 || string.IsNullOrWhiteSpace(ActivityName)))
             throw new ArgumentException("Activity activityName must be 1 to 500 nonblank characters when supplied.");
-        return new Activity(ActivityId, start, TypeKey, duration, DistanceMeters, TotalSets, ActiveSets, TotalReps, ActivityName);
+        double?[] measurements = [ElapsedSeconds, MovingSeconds, AverageSpeedMetersPerSecond,
+            AverageHeartRateBpm, PeakHeartRateBpm];
+        if (measurements.Any(value => value is double number && (!double.IsFinite(number) || number < 0)))
+            throw new ArgumentException("Activity measurements must be finite and nonnegative.");
+        return new Activity(ActivityId, start, TypeKey, duration, DistanceMeters, TotalSets, ActiveSets, TotalReps,
+            ActivityName, ElapsedSeconds, MovingSeconds, AverageSpeedMetersPerSecond, AverageHeartRateBpm, PeakHeartRateBpm);
     }
 }

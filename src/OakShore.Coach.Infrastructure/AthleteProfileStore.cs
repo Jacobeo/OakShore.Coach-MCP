@@ -143,7 +143,8 @@ public sealed class AthleteProfileStore(IConfiguration configuration) : DbContex
             "OakShore.Coach.Infrastructure.Migrations.0013_Macrocycles.sql",
             "OakShore.Coach.Infrastructure.Migrations.0014_MacrocycleStopDate.sql",
             "OakShore.Coach.Infrastructure.Migrations.0015_WeeklyPrescriptions.sql",
-            "OakShore.Coach.Infrastructure.Migrations.0016_MacrocycleRevisions.sql"
+            "OakShore.Coach.Infrastructure.Migrations.0016_MacrocycleRevisions.sql",
+            "OakShore.Coach.Infrastructure.Migrations.0017_ActivityMeasurements.sql"
         })
         {
             await using var stream = typeof(AthleteProfileStore).Assembly.GetManifestResourceStream(resource)
@@ -185,6 +186,11 @@ internal sealed class ActivityRow
     public string TypeKey { get; set; } = "";
     public double DurationSeconds { get; set; }
     public double? DistanceMeters { get; set; }
+    public double? ElapsedSeconds { get; set; }
+    public double? MovingSeconds { get; set; }
+    public double? AverageSpeedMetersPerSecond { get; set; }
+    public double? AverageHeartRateBpm { get; set; }
+    public double? PeakHeartRateBpm { get; set; }
     public int? TotalSets { get; set; }
     public int? ActiveSets { get; set; }
     public int? TotalReps { get; set; }
@@ -193,6 +199,10 @@ internal sealed class ActivityRow
     public int? SportProfileRevision { get; set; }
     public bool? Backfill { get; set; }
     public DateTimeOffset? LastSyncedAt { get; set; }
+
+    public Activity ToActivity() => new(ActivityId, StartTimeUtc, TypeKey, DurationSeconds, DistanceMeters,
+        TotalSets, ActiveSets, TotalReps, ActivityName, ElapsedSeconds, MovingSeconds, AverageSpeedMetersPerSecond,
+        AverageHeartRateBpm, PeakHeartRateBpm);
 }
 
 internal sealed class ExerciseSetRow

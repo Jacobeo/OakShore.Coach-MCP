@@ -13,7 +13,9 @@ not the system of record.
 **Activity**:
 A single completed, recorded training session. The unit of "what I actually did".
 Its name and activity type describe the whole Activity; individual Exercise names
-belong to its ExerciseSets.
+belong to its ExerciseSets. Optional Activity measurements include elapsed and moving
+time in seconds, Garmin average speed in metres per second, and average and measured
+peak heart rate in beats per minute.
 _Avoid_: session, workout, training
 
 **ExerciseSet**:

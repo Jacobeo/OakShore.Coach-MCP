@@ -94,6 +94,7 @@ this release.
 
 | Tool | What it does |
 | --- | --- |
+| `get_activity` | Read one recorded Activity by Garmin ID with time, speed, heart rate and freshness. |
 | `get_sync_status` | Read sync freshness, record counts and the latest Activity or wellness day. |
 | `get_athlete_profile` | Read profile facts, ordered Goals and active Constraints. |
 | `update_athlete_profile` | Save profile facts, Goals or temporary Constraints. |

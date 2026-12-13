@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace OakShore.Coach.Domain;
 
@@ -34,6 +35,23 @@ public interface IIngestRepository
 public sealed class IngestService(
     IAthleteProfileRepository profiles, IIngestRepository ingest, ISyncStatusRepository status, TimeProvider clock)
 {
+    private static string BatchHash(IngestBatch batch)
+    {
+        var document = JsonSerializer.SerializeToNode(batch)!.AsObject();
+        if (document[nameof(IngestBatch.Activities)] is JsonArray activities)
+        {
+            // Keep the digest of deliveries that predate these optional measurements.
+            string[] measurements = [nameof(ActivityInput.ElapsedSeconds), nameof(ActivityInput.MovingSeconds),
+                nameof(ActivityInput.AverageSpeedMetersPerSecond), nameof(ActivityInput.AverageHeartRateBpm),
+                nameof(ActivityInput.PeakHeartRateBpm)];
+            foreach (var activity in activities.OfType<JsonObject>())
+                foreach (var measurement in measurements)
+                    if (activity[measurement] is null)
+                        activity.Remove(measurement);
+        }
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(document.ToJsonString())));
+    }
+
     public async Task<object> IngestAsync(string userId, IngestBatch batch, CancellationToken cancellationToken)
     {
         if (batch.Version is not (1 or 2 or IngestBatch.FirstWellnessVersion or IngestBatch.FirstDailyFormVersion))
@@ -138,7 +156,7 @@ public sealed class IngestService(
             timeInHeartRateZones[input.ActivityId] = new ActivityTimeInHeartRateZones(
                 times.Count == 0 ? null : SportProfile.Resolve(input.TypeKey!, sportProfileNames), times);
         }
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(batch))));
+        var hash = BatchHash(batch);
         await ingest.SaveAsync(userId, (batch.AthleteProfiles ?? []).Select(change => change!).ToArray(),
             batch.ActivityRange, activities, exerciseSets, sportProfiles, timeInHeartRateZones,
             batch.Version, batch.Backfill, sleepNights, dailySummaries, trainingLoads, vo2maxEstimates, hash, now, cancellationToken);
