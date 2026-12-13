@@ -63,6 +63,74 @@ public sealed partial class ProfileTests(DatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
+    public async Task Activity_summary_sources_merge_independently_without_changing_live_coverage()
+    {
+        var clock = new MutableClock(DateTimeOffset.Parse("2026-10-01T10:00:00Z"));
+        await using var host = new CoachHost(database) { Clock = clock };
+        using var owner = AthleteClient(host, "activity-summary-owner");
+        using var other = AthleteClient(host, "activity-summary-other");
+
+        async Task Deliver(string flags, string activities)
+        {
+            using var batch = new StringContent(
+                "{\"version\":2,\"activityRange\":{\"fromDate\":\"2026-09-02\",\"toDate\":\"2026-09-02\"},"
+                + flags + "\"activities\":" + activities + "}", System.Text.Encoding.UTF8, "application/json");
+            using var response = await owner.PostAsync("/ingest", batch);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        await Deliver("", """
+            [{"activityId":51,"startTimeUtc":"2026-09-02T10:00:00Z","typeKey":"running","durationSeconds":620,
+              "averageHeartRateBpm":137,"intervalMarker":false,"elevationGainMeters":0,"feeling":0},
+             {"activityId":52,"startTimeUtc":"2026-09-02T11:00:00Z","typeKey":"running","durationSeconds":620,
+              "averageHeartRateBpm":137,"intervalMarker":true,"selfEvaluationChecked":true}]
+            """);
+        var liveFreshness = clock.GetUtcNow();
+        clock.Set(liveFreshness.AddHours(1));
+        const string archive = """
+            [{"activityId":51,"startTimeUtc":"2026-09-02T10:00:00Z","typeKey":"running","durationSeconds":700,
+              "intervalMarker":true,"elevationGainMeters":30,"perceivedEffort":4,"feeling":2,"movingSeconds":600},
+             {"activityId":53,"startTimeUtc":"2026-09-02T12:00:00Z","typeKey":"running","durationSeconds":500,
+              "averageStrideLengthMeters":1.5}]
+            """;
+        await Deliver("\"backfill\":true,", archive);
+        await Deliver("\"backfill\":true,", archive);
+        var first = await CallTool(owner, "get_activity", new { activityId = 51 });
+        Assert.Equal(liveFreshness, first.GetProperty("lastSyncedAt").GetDateTimeOffset());
+        var activity = first.GetProperty("activity");
+        Assert.Equal(620, activity.GetProperty("durationSeconds").GetDouble());
+        Assert.False(activity.GetProperty("intervalMarker").GetBoolean());
+        Assert.Equal(0, activity.GetProperty("elevationGainMeters").GetDouble());
+        Assert.Equal(0, activity.GetProperty("feeling").GetDouble());
+        Assert.Equal(4, activity.GetProperty("perceivedEffort").GetDouble());
+        var interval = (await CallTool(owner, "get_activity", new { activityId = 52 })).GetProperty("activity");
+        Assert.Equal(activity.GetProperty("averageHeartRateBpm").GetDouble(),
+            interval.GetProperty("averageHeartRateBpm").GetDouble());
+        Assert.True(interval.GetProperty("intervalMarker").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, interval.GetProperty("feeling").ValueKind);
+        var archived = (await CallTool(owner, "get_activity", new { activityId = 53 })).GetProperty("activity");
+        Assert.Equal(1.5, archived.GetProperty("averageStrideLengthMeters").GetDouble());
+
+        await Deliver("\"activitySummaryGap\":true,", """
+            [{"activityId":51,"startTimeUtc":"2026-09-02T10:00:00Z","typeKey":"running","durationSeconds":710,
+              "perceivedEffort":5,"selfEvaluationChecked":true}]
+            """);
+        var filled = await CallTool(owner, "get_activity", new { activityId = 51 });
+        Assert.Equal(clock.GetUtcNow(), filled.GetProperty("lastSyncedAt").GetDateTimeOffset());
+        var syncStatus = await CallTool(owner, "get_sync_status");
+        Assert.Equal(liveFreshness, Collection(syncStatus, "Activity").GetProperty("lastSyncedAt").GetDateTimeOffset());
+        Assert.Equal(5, filled.GetProperty("activity").GetProperty("perceivedEffort").GetDouble());
+        Assert.Equal(0, filled.GetProperty("activity").GetProperty("feeling").GetDouble());
+
+        using var status = await owner.PostAsJsonAsync("/ingest/self-evaluation-status", new long[] { 51, 52 });
+        using var otherStatus = await other.PostAsJsonAsync("/ingest/self-evaluation-status", new long[] { 51, 52 });
+        var rows = await status.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.All(rows.EnumerateArray(), row => Assert.True(row.GetProperty("checked").GetBoolean()));
+        Assert.Equal(2, rows.GetArrayLength());
+        Assert.Equal(0, (await otherStatus.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength());
+    }
+
+    [Fact]
     public async Task Training_summary_distinguishes_empty_sync_from_an_uncovered_period()
     {
         var clock = new MutableClock(DateTimeOffset.Parse("2026-10-01T10:00:00Z"));
@@ -1763,9 +1831,15 @@ public sealed partial class ProfileTests(DatabaseFixture database) : IClassFixtu
         foreach (var collection in before.GetProperty("collections").EnumerateArray())
             Assert.Equal(collection.GetProperty("lastSyncedAt").ToString(),
                 Collection(after, collection.GetProperty("name").GetString()!).GetProperty("lastSyncedAt").ToString());
-        foreach (var property in new[] { "latestActivity", "latestActivityCardioDetail", "latestWellnessDay", "lastSyncedAt" })
+        foreach (var property in new[] { "latestActivityCardioDetail", "latestWellnessDay", "lastSyncedAt" })
             Assert.Equal(before.GetProperty(property).ToString(), after.GetProperty(property).ToString());
-        Assert.Equal("Tempo by the river", after.GetProperty("latestActivity").GetProperty("activityName").GetString());
+        var latestBefore = before.GetProperty("latestActivity");
+        var latestAfter = after.GetProperty("latestActivity");
+        foreach (var property in new[] { "activityId", "startTimeUtc", "typeKey", "durationSeconds", "distanceMeters" })
+            Assert.Equal(latestBefore.GetProperty(property).ToString(), latestAfter.GetProperty(property).ToString());
+        Assert.Equal("Tempo by the river", latestAfter.GetProperty("activityName").GetString());
+        Assert.Equal(JsonValueKind.Null, latestBefore.GetProperty("movingSeconds").ValueKind);
+        Assert.True(latestAfter.GetProperty("movingSeconds").GetDouble() > 0);
         Assert.DoesNotContain("BodyBattery", after.GetProperty("latestWellnessDay").GetProperty("holds")
             .EnumerateArray().Select(item => item.GetString()));
     }

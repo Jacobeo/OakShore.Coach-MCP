@@ -16,7 +16,20 @@ public sealed record Activity(
     double? MovingSeconds = null,
     double? AverageSpeedMetersPerSecond = null,
     double? AverageHeartRateBpm = null,
-    double? PeakHeartRateBpm = null);
+    double? PeakHeartRateBpm = null,
+    double? ElevationGainMeters = null,
+    double? ElevationLossMeters = null,
+    double? AerobicTrainingEffect = null,
+    double? AnaerobicTrainingEffect = null,
+    double? ActivityTrainingLoad = null,
+    double? AverageRunningCadenceStepsPerMinute = null,
+    double? AverageStrideLengthMeters = null,
+    double? AverageCyclingCadenceRevolutionsPerMinute = null,
+    double? AveragePowerWatts = null,
+    double? NormalizedPowerWatts = null,
+    bool? IntervalMarker = null,
+    double? PerceivedEffort = null,
+    double? Feeling = null);
 
 public sealed record ActivityInput(
     long ActivityId,
@@ -34,7 +47,21 @@ public sealed record ActivityInput(
     double? MovingSeconds = null,
     double? AverageSpeedMetersPerSecond = null,
     double? AverageHeartRateBpm = null,
-    double? PeakHeartRateBpm = null)
+    double? PeakHeartRateBpm = null,
+    double? ElevationGainMeters = null,
+    double? ElevationLossMeters = null,
+    double? AerobicTrainingEffect = null,
+    double? AnaerobicTrainingEffect = null,
+    double? ActivityTrainingLoad = null,
+    double? AverageRunningCadenceStepsPerMinute = null,
+    double? AverageStrideLengthMeters = null,
+    double? AverageCyclingCadenceRevolutionsPerMinute = null,
+    double? AveragePowerWatts = null,
+    double? NormalizedPowerWatts = null,
+    bool? IntervalMarker = null,
+    double? PerceivedEffort = null,
+    double? Feeling = null,
+    bool? SelfEvaluationChecked = null)
 {
     public Activity ToActivity()
     {
@@ -55,10 +82,16 @@ public sealed record ActivityInput(
         if (ActivityName is not null && (ActivityName.Length > 500 || string.IsNullOrWhiteSpace(ActivityName)))
             throw new ArgumentException("Activity activityName must be 1 to 500 nonblank characters when supplied.");
         double?[] measurements = [ElapsedSeconds, MovingSeconds, AverageSpeedMetersPerSecond,
-            AverageHeartRateBpm, PeakHeartRateBpm];
+            AverageHeartRateBpm, PeakHeartRateBpm,
+            ElevationGainMeters, ElevationLossMeters, AerobicTrainingEffect, AnaerobicTrainingEffect,
+            ActivityTrainingLoad, AverageRunningCadenceStepsPerMinute, AverageStrideLengthMeters,
+            AverageCyclingCadenceRevolutionsPerMinute, AveragePowerWatts, NormalizedPowerWatts, PerceivedEffort, Feeling];
         if (measurements.Any(value => value is double number && (!double.IsFinite(number) || number < 0)))
             throw new ArgumentException("Activity measurements must be finite and nonnegative.");
         return new Activity(ActivityId, start, TypeKey, duration, DistanceMeters, TotalSets, ActiveSets, TotalReps,
-            ActivityName, ElapsedSeconds, MovingSeconds, AverageSpeedMetersPerSecond, AverageHeartRateBpm, PeakHeartRateBpm);
+            ActivityName, ElapsedSeconds, MovingSeconds, AverageSpeedMetersPerSecond, AverageHeartRateBpm, PeakHeartRateBpm,
+            ElevationGainMeters, ElevationLossMeters, AerobicTrainingEffect, AnaerobicTrainingEffect,
+            ActivityTrainingLoad, AverageRunningCadenceStepsPerMinute, AverageStrideLengthMeters,
+            AverageCyclingCadenceRevolutionsPerMinute, AveragePowerWatts, NormalizedPowerWatts, IntervalMarker, PerceivedEffort, Feeling);
     }
 }

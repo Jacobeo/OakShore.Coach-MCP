@@ -20,5 +20,6 @@
     <EmbeddedResource Include="Migrations/0015_WeeklyPrescriptions.sql" />
     <EmbeddedResource Include="Migrations/0016_MacrocycleRevisions.sql" />
     <EmbeddedResource Include="Migrations/0017_ActivityMeasurements.sql" />
+    <EmbeddedResource Include="Migrations/0018_AdditionalActivityMeasurements.sql" />
   </ItemGroup>
 </Project>

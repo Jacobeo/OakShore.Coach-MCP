@@ -48,11 +48,30 @@ class ExportArchiveImportTests(unittest.TestCase):
         for activity_id in (23898645459, 24272601315, 24313465171, 24174672446):
             api_entry = next(entry for entry in LIST_ENTRIES if entry["activityId"] == activity_id)
             posted = {key: value for key, value in activities[activity_id].items() if key != "exerciseSets"}
-            measurements = {"elapsedSeconds", "movingSeconds", "averageSpeedMetersPerSecond",
-                            "averageHeartRateBpm", "peakHeartRateBpm"}
-            synced = {key: value for key, value in activity_from_garmin(api_entry).items()
-                      if key not in measurements}
+            synced = activity_from_garmin(api_entry)
+            # The API supplied a flag, while these exported records supplied no interval groups.
+            self.assertIs(synced.pop("intervalMarker"), False)
             self.assertEqual(synced, posted)
+
+    def test_archive_interval_groups_and_ratings_are_reduced_to_summary_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory)
+            base = {"activityType": "running", "startTimeGmt": 1789060377000, "duration": 60000}
+            active = {"splitType": 3, "latitude": 55}
+            recovery = {"splitType": 7, "longitude": 12}
+            records = [
+                {**base, "activityId": 10, "splitSummaries": [active, recovery],
+                 "workoutRpe": 4, "workoutFeel": 0},
+                {**base, "activityId": 11, "splitSummaries": [active]},
+            ]
+            (archive / "athlete_1_summarizedActivities.json").write_text(
+                json.dumps([{"summarizedActivitiesExport": records}]), encoding="utf-8")
+            activities = posted_activities(imported(archive, export_set_index={}))
+        self.assertTrue(activities[10]["intervalMarker"])
+        self.assertEqual(4, activities[10]["perceivedEffort"])
+        self.assertEqual(0, activities[10]["feeling"])
+        self.assertNotIn("splitSummaries", activities[10])
+        self.assertNotIn("intervalMarker", activities[11])
 
     def test_the_strength_activitys_fit_exercise_sets_ride_in_the_same_backfill_as_the_activity(self):
         activities = posted_activities(imported())
@@ -144,6 +163,17 @@ class ExportArchiveImportTests(unittest.TestCase):
             "totalSets": None,
             "activeSets": None,
             "totalReps": None,
+            "elapsedSeconds": 1487.2869873046875,
+            "movingSeconds": 168.0,
+            "averageSpeedMetersPerSecond": 0.3319999873638153,
+            "averageHeartRateBpm": 93.0,
+            "peakHeartRateBpm": 114.0,
+            "elevationGainMeters": 4.680471420288086,
+            "elevationLossMeters": 5.577676773071289,
+            "aerobicTrainingEffect": 0.5,
+            "anaerobicTrainingEffect": 0.0,
+            "averageRunningCadenceStepsPerMinute": 11.046875,
+            "averageStrideLengthMeters": 1.805403522913875,
         }, activities[16155825735])
         self.assertIsNone(activities[16867435216]["distanceMeters"])
 

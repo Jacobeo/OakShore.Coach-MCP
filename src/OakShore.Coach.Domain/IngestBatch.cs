@@ -15,7 +15,8 @@ public sealed record IngestBatch(
     IReadOnlyList<DailySummaryInput?>? DailySummaries = null,
     IReadOnlyList<TrainingLoadInput?>? TrainingLoads = null,
     IReadOnlyList<VO2maxInput?>? VO2maxEstimates = null,
-    bool Backfill = false)
+    bool Backfill = false,
+    bool? ActivitySummaryGap = null)
 {
     public const int FirstWellnessVersion = 3;
     public const int FirstDailyFormVersion = 4;
@@ -23,27 +24,54 @@ public sealed record IngestBatch(
 
 public interface IIngestRepository
 {
+    Task<IReadOnlyList<SelfEvaluationStatus>> ReadSelfEvaluationStatusAsync(
+        string userId, long[] activityIds, CancellationToken cancellationToken);
+
     Task SaveAsync(string userId, IReadOnlyList<AthleteProfileChange> profiles,
-        ActivityRange range, IReadOnlyList<Activity> activities,
+        ActivityRange range, IReadOnlyList<Activity> activities, IReadOnlySet<long> checkedEvaluations,
         IReadOnlyDictionary<long, IReadOnlyList<ExerciseSet>> exerciseSets,
         IReadOnlyList<SportProfile> sportProfiles, IReadOnlyDictionary<long, ActivityTimeInHeartRateZones> timeInHeartRateZones,
-        int version, bool backfill, IReadOnlyList<SleepNight> sleepNights, IReadOnlyList<DailySummary> dailySummaries,
+        int version, bool backfill, bool activitySummaryGap, IReadOnlyList<SleepNight> sleepNights, IReadOnlyList<DailySummary> dailySummaries,
         IReadOnlyList<TrainingLoad> trainingLoads, IReadOnlyList<VO2max> vo2maxEstimates,
         string batchHash, DateTimeOffset lastSyncedAt, CancellationToken cancellationToken);
 }
 
+public sealed record SelfEvaluationStatus(long ActivityId, bool Checked, bool HasBothRatings);
+
 public sealed class IngestService(
     IAthleteProfileRepository profiles, IIngestRepository ingest, ISyncStatusRepository status, TimeProvider clock)
 {
+    public Task<IReadOnlyList<SelfEvaluationStatus>> ReadSelfEvaluationStatusAsync(
+        string userId, long[] activityIds, CancellationToken cancellationToken)
+    {
+        if (activityIds.Length > 5000 || activityIds.Any(id => id <= 0))
+            throw new ArgumentException("Supply up to 5000 positive Activity IDs.");
+        return ingest.ReadSelfEvaluationStatusAsync(userId, activityIds, cancellationToken);
+    }
+
     private static string BatchHash(IngestBatch batch)
     {
         var document = JsonSerializer.SerializeToNode(batch)!.AsObject();
+        if (batch.ActivitySummaryGap is null)
+            document.Remove(nameof(IngestBatch.ActivitySummaryGap));
         if (document[nameof(IngestBatch.Activities)] is JsonArray activities)
         {
             // Keep the digest of deliveries that predate these optional measurements.
             string[] measurements = [nameof(ActivityInput.ElapsedSeconds), nameof(ActivityInput.MovingSeconds),
                 nameof(ActivityInput.AverageSpeedMetersPerSecond), nameof(ActivityInput.AverageHeartRateBpm),
-                nameof(ActivityInput.PeakHeartRateBpm)];
+                nameof(ActivityInput.PeakHeartRateBpm),
+                nameof(ActivityInput.ElevationGainMeters),
+                nameof(ActivityInput.ElevationLossMeters),
+                nameof(ActivityInput.AerobicTrainingEffect),
+                nameof(ActivityInput.AnaerobicTrainingEffect),
+                nameof(ActivityInput.ActivityTrainingLoad),
+                nameof(ActivityInput.AverageRunningCadenceStepsPerMinute),
+                nameof(ActivityInput.AverageStrideLengthMeters),
+                nameof(ActivityInput.AverageCyclingCadenceRevolutionsPerMinute),
+                nameof(ActivityInput.AveragePowerWatts),
+                nameof(ActivityInput.NormalizedPowerWatts),
+                nameof(ActivityInput.IntervalMarker), nameof(ActivityInput.PerceivedEffort),
+                nameof(ActivityInput.Feeling), nameof(ActivityInput.SelfEvaluationChecked)];
             foreach (var activity in activities.OfType<JsonObject>())
                 foreach (var measurement in measurements)
                     if (activity[measurement] is null)
@@ -61,7 +89,7 @@ public sealed class IngestService(
         {
             if (batch.ActivityRange is not null || batch.Activities is not null || batch.SportProfiles is not null
                 || batch.SleepNights is not null || batch.DailySummaries is not null
-                || batch.TrainingLoads is not null || batch.VO2maxEstimates is not null || batch.Backfill)
+                || batch.TrainingLoads is not null || batch.VO2maxEstimates is not null || batch.Backfill || batch.ActivitySummaryGap is not null)
                 throw new ArgumentException("Version 1 accepts AthleteProfile changes only.");
             if (batch.AthleteProfiles is not { Count: > 0 and <= 100 })
                 throw new ArgumentException("Supply between 1 and 100 AthleteProfile changes.");
@@ -76,6 +104,11 @@ public sealed class IngestService(
         // AthleteProfile changes, SportProfiles and daily form each carry a sync time of their own.
         if (batch.Backfill && (batch.Version >= IngestBatch.FirstDailyFormVersion || batch.AthleteProfiles is not null || batch.SportProfiles is not null))
             throw new ArgumentException("A backfill carries Activities, SleepNights and DailySummaries only, in version 2 or 3.");
+        if (batch.ActivitySummaryGap == true && (batch.Version != 2 || batch.Backfill
+            || batch.AthleteProfiles is not null || batch.SportProfiles is not null
+            || batch.Activities.Any(activity => activity?.ExerciseSets is not null
+                || activity?.TimeInHeartRateZones is not null)))
+            throw new ArgumentException("An Activity summary gap batch accepts only version 2 Activity summaries.");
         var (from, to) = batch.ActivityRange.Validate();
         IReadOnlyList<SleepNight> sleepNights = [];
         IReadOnlyList<DailySummary> dailySummaries = [];
@@ -118,6 +151,10 @@ public sealed class IngestService(
             ?? throw new ArgumentException("Activities cannot contain null.")).ToArray();
         if (activities.Select(activity => activity.ActivityId).Distinct().Count() != activities.Length)
             throw new ArgumentException("Activities in one batch must have distinct ActivityIds.");
+        if (batch.Backfill && batch.Activities.Any(activity => activity?.SelfEvaluationChecked is not null))
+            throw new ArgumentException("A Backfill cannot record a Garmin SelfEvaluation check.");
+        var checkedEvaluations = batch.Activities.Where(activity => activity?.SelfEvaluationChecked == true)
+            .Select(activity => activity!.ActivityId).ToHashSet();
         // An Activity without the field keeps its stored ExerciseSets; an empty list clears them.
         var exerciseSets = new Dictionary<long, IReadOnlyList<ExerciseSet>>();
         foreach (var input in batch.Activities)
@@ -158,8 +195,8 @@ public sealed class IngestService(
         }
         var hash = BatchHash(batch);
         await ingest.SaveAsync(userId, (batch.AthleteProfiles ?? []).Select(change => change!).ToArray(),
-            batch.ActivityRange, activities, exerciseSets, sportProfiles, timeInHeartRateZones,
-            batch.Version, batch.Backfill, sleepNights, dailySummaries, trainingLoads, vo2maxEstimates, hash, now, cancellationToken);
+            batch.ActivityRange, activities, checkedEvaluations, exerciseSets, sportProfiles, timeInHeartRateZones,
+            batch.Version, batch.Backfill, batch.ActivitySummaryGap == true, sleepNights, dailySummaries, trainingLoads, vo2maxEstimates, hash, now, cancellationToken);
         return await status.GetAsync(userId, cancellationToken);
     }
 }

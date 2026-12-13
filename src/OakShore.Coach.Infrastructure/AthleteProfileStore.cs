@@ -144,7 +144,8 @@ public sealed class AthleteProfileStore(IConfiguration configuration) : DbContex
             "OakShore.Coach.Infrastructure.Migrations.0014_MacrocycleStopDate.sql",
             "OakShore.Coach.Infrastructure.Migrations.0015_WeeklyPrescriptions.sql",
             "OakShore.Coach.Infrastructure.Migrations.0016_MacrocycleRevisions.sql",
-            "OakShore.Coach.Infrastructure.Migrations.0017_ActivityMeasurements.sql"
+            "OakShore.Coach.Infrastructure.Migrations.0017_ActivityMeasurements.sql",
+            "OakShore.Coach.Infrastructure.Migrations.0018_AdditionalActivityMeasurements.sql"
         })
         {
             await using var stream = typeof(AthleteProfileStore).Assembly.GetManifestResourceStream(resource)
@@ -191,6 +192,20 @@ internal sealed class ActivityRow
     public double? AverageSpeedMetersPerSecond { get; set; }
     public double? AverageHeartRateBpm { get; set; }
     public double? PeakHeartRateBpm { get; set; }
+    public double? ElevationGainMeters { get; set; }
+    public double? ElevationLossMeters { get; set; }
+    public double? AerobicTrainingEffect { get; set; }
+    public double? AnaerobicTrainingEffect { get; set; }
+    public double? ActivityTrainingLoad { get; set; }
+    public double? AverageRunningCadenceStepsPerMinute { get; set; }
+    public double? AverageStrideLengthMeters { get; set; }
+    public double? AverageCyclingCadenceRevolutionsPerMinute { get; set; }
+    public double? AveragePowerWatts { get; set; }
+    public double? NormalizedPowerWatts { get; set; }
+    public bool? IntervalMarker { get; set; }
+    public double? PerceivedEffort { get; set; }
+    public double? Feeling { get; set; }
+    public bool? SelfEvaluationChecked { get; set; }
     public int? TotalSets { get; set; }
     public int? ActiveSets { get; set; }
     public int? TotalReps { get; set; }
@@ -202,7 +217,10 @@ internal sealed class ActivityRow
 
     public Activity ToActivity() => new(ActivityId, StartTimeUtc, TypeKey, DurationSeconds, DistanceMeters,
         TotalSets, ActiveSets, TotalReps, ActivityName, ElapsedSeconds, MovingSeconds, AverageSpeedMetersPerSecond,
-        AverageHeartRateBpm, PeakHeartRateBpm);
+        AverageHeartRateBpm, PeakHeartRateBpm,
+        ElevationGainMeters, ElevationLossMeters, AerobicTrainingEffect, AnaerobicTrainingEffect,
+            ActivityTrainingLoad, AverageRunningCadenceStepsPerMinute, AverageStrideLengthMeters,
+            AverageCyclingCadenceRevolutionsPerMinute, AveragePowerWatts, NormalizedPowerWatts, IntervalMarker, PerceivedEffort, Feeling);
 }
 
 internal sealed class ExerciseSetRow
@@ -319,6 +337,7 @@ internal sealed class IngestBatchRow
     public DateOnly ToDate { get; set; }
     public DateTimeOffset LastSyncedAt { get; set; }
     public int Version { get; set; }
+    public bool ActivitySummaryGap { get; set; }
 }
 
 public sealed class AthleteProfileRepository(AthleteProfileStore store, TimeProvider clock) : IAthleteProfileRepository

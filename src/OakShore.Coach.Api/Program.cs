@@ -110,6 +110,19 @@ public partial class Program
                 return Results.BadRequest(new { error = error.Message, lastSyncedAt = (DateTimeOffset?)null });
             }
         }).RequireAuthorization("Athlete");
+        app.MapPost("/ingest/self-evaluation-status", async (long[] activityIds, HttpContext context,
+            IngestService ingest, CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                return Results.Ok(await ingest.ReadSelfEvaluationStatusAsync(
+                    context.User.FindFirst("sub")!.Value, activityIds, cancellationToken));
+            }
+            catch (ArgumentException error)
+            {
+                return Results.BadRequest(new { error = error.Message });
+            }
+        }).RequireAuthorization("Athlete");
         await app.RunAsync();
     }
 }

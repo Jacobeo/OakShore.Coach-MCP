@@ -16,7 +16,18 @@
         "distanceMeters": 494.0899963378906,
         "totalSets": null,
         "activeSets": null,
-        "totalReps": null
+        "totalReps": null,
+        "elapsedSeconds": 1487.2869873046875,
+        "movingSeconds": 168.0,
+        "averageSpeedMetersPerSecond": 0.3319999873638153,
+        "averageHeartRateBpm": 93.0,
+        "peakHeartRateBpm": 114.0,
+        "elevationGainMeters": 4.680471420288086,
+        "elevationLossMeters": 5.577676773071289,
+        "aerobicTrainingEffect": 0.5,
+        "anaerobicTrainingEffect": 0.0,
+        "averageRunningCadenceStepsPerMinute": 11.046875,
+        "averageStrideLengthMeters": 1.805403522913875
       }
     ],
     "sleepNights": [],
@@ -39,7 +50,13 @@
         "distanceMeters": null,
         "totalSets": 8,
         "activeSets": 8,
-        "totalReps": 0
+        "totalReps": 0,
+        "elapsedSeconds": 677.781982421875,
+        "movingSeconds": 570.8159790039062,
+        "averageHeartRateBpm": 84.0,
+        "peakHeartRateBpm": 92.0,
+        "aerobicTrainingEffect": 0.10000000149011612,
+        "anaerobicTrainingEffect": 0.0
       }
     ],
     "sleepNights": [],
@@ -330,6 +347,13 @@
         "totalSets": 13,
         "activeSets": 13,
         "totalReps": 83,
+        "elapsedSeconds": 2865.615966796875,
+        "movingSeconds": 789.9849853515625,
+        "averageSpeedMetersPerSecond": 0.0,
+        "averageHeartRateBpm": 93.0,
+        "peakHeartRateBpm": 122.0,
+        "aerobicTrainingEffect": 1.100000023841858,
+        "anaerobicTrainingEffect": 0.0,
         "exerciseSets": [
           {
             "setType": "ACTIVE",
@@ -662,7 +686,19 @@
         "distanceMeters": 162.22000122070312,
         "totalSets": null,
         "activeSets": null,
-        "totalReps": null
+        "totalReps": null,
+        "elapsedSeconds": 1800.0,
+        "movingSeconds": 4.0,
+        "averageSpeedMetersPerSecond": 6.758999824523926,
+        "averageHeartRateBpm": 126.0,
+        "peakHeartRateBpm": 143.0,
+        "elevationGainMeters": 0.0,
+        "aerobicTrainingEffect": 2.299999952316284,
+        "anaerobicTrainingEffect": 0.0,
+        "activityTrainingLoad": 19.8411865234375,
+        "averageCyclingCadenceRevolutionsPerMinute": 63.0,
+        "averagePowerWatts": 90.0,
+        "normalizedPowerWatts": 93.28191245756463
       }
     ],
     "sleepNights": [],
@@ -686,6 +722,13 @@
         "totalSets": 16,
         "activeSets": 16,
         "totalReps": 83,
+        "elapsedSeconds": 3317.299072265625,
+        "movingSeconds": 917.1580200195312,
+        "averageSpeedMetersPerSecond": 0.0,
+        "averageHeartRateBpm": 93.0,
+        "peakHeartRateBpm": 124.0,
+        "aerobicTrainingEffect": 0.6000000238418579,
+        "anaerobicTrainingEffect": 0.0,
         "exerciseSets": [
           {
             "setType": "ACTIVE",
@@ -1045,7 +1088,18 @@
         "distanceMeters": 2490.14990234375,
         "totalSets": null,
         "activeSets": null,
-        "totalReps": null
+        "totalReps": null,
+        "elapsedSeconds": 3280.447998046875,
+        "movingSeconds": 1353.0,
+        "averageSpeedMetersPerSecond": 0.8740000128746034,
+        "averageHeartRateBpm": 139.0,
+        "peakHeartRateBpm": 174.0,
+        "elevationGainMeters": 4.0419511795043945,
+        "elevationLossMeters": 3.069838523864746,
+        "aerobicTrainingEffect": 4.300000190734863,
+        "anaerobicTrainingEffect": 2.799999952316284,
+        "averageRunningCadenceStepsPerMinute": 33.859375,
+        "averageStrideLengthMeters": 1.5486297559916873
       }
     ],
     "sleepNights": [

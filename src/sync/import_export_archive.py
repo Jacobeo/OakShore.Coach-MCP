@@ -40,7 +40,7 @@ def activity_from_export(record: dict[str, Any]) -> dict[str, Any] | None:
     # The export counts epoch milliseconds, milliseconds and centimetres where the API's
     # list carries GMT text, seconds and metres.
     start = datetime.fromtimestamp(record["startTimeGmt"] / 1000, timezone.utc)
-    return activity_from_garmin({
+    entry = {
         "activityId": record["activityId"],
         "activityName": record.get("name"),
         "startTimeGMT": start.strftime("%Y-%m-%d %H:%M:%S"),
@@ -50,7 +50,36 @@ def activity_from_export(record: dict[str, Any]) -> dict[str, Any] | None:
         "totalSets": record.get("totalSets"),
         "activeSets": record.get("activeSets"),
         "totalReps": record.get("totalReps"),
-    })
+    }
+    for source, target, factor in (
+        ("elapsedDuration", "elapsedDuration", 0.001),
+        ("movingDuration", "movingDuration", 0.001),
+        ("avgSpeed", "averageSpeed", 10),
+        ("avgHr", "averageHR", 1),
+        ("maxHr", "maxHR", 1),
+        ("elevationGain", "elevationGain", 0.01),
+        ("elevationLoss", "elevationLoss", 0.01),
+        ("aerobicTrainingEffect", "aerobicTrainingEffect", 1),
+        ("anaerobicTrainingEffect", "anaerobicTrainingEffect", 1),
+        ("activityTrainingLoad", "activityTrainingLoad", 1),
+        ("avgDoubleCadence", "averageRunningCadenceInStepsPerMinute", 1),
+        ("avgStrideLength", "avgStrideLength", 1),
+        ("avgBikeCadence", "averageBikingCadenceInRevPerMinute", 1),
+        ("avgPower", "avgPower", 1),
+        ("normPower", "normPower", 1),
+    ):
+        if (value := record.get(source)) is not None:
+            entry[target] = value * factor
+    group_types = {3: "INTERVAL_ACTIVE", 7: "INTERVAL_RECOVERY"}
+    entry["splitSummaries"] = [
+        {"splitType": group_types.get(group.get("splitType"))}
+        for group in record.get("splitSummaries") or []
+    ]
+    activity = activity_from_garmin(entry)
+    for field, source in (("perceivedEffort", "workoutRpe"), ("feeling", "workoutFeel")):
+        if (value := record.get(source)) is not None:
+            activity[field] = value
+    return activity
 
 
 def epoch_ms(gmt: str) -> int:
@@ -186,6 +215,23 @@ def file_records(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
         else:
             records.append(item)
     return records
+
+
+def latest_activity_recording_day(archive: Path) -> date:
+    latest = None
+    for name, open_file in archive_files(archive):
+        kind = kind_of(name)
+        if kind is None or kind.batch_list != "activities":
+            continue
+        with open_file() as file:
+            for record in file_records(json.load(file)):
+                started = record.get("startTimeGmt")
+                local = record.get("startTimeLocal")
+                if started is not None and (latest is None or started > latest[0]):
+                    latest = started, local
+    if latest is None or latest[1] is None:
+        raise ValueError("The ExportArchive must supply the latest Activity's local start time")
+    return datetime.fromtimestamp(latest[1] / 1000, timezone.utc).date()
 
 
 def with_exercise_sets(activity: dict[str, Any],

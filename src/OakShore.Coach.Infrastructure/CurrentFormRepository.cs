@@ -10,7 +10,7 @@ public sealed class CurrentFormRepository(AthleteProfileStore store) : ICurrentF
         CancellationToken cancellationToken)
     {
         await using var transaction = await store.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        var batches = store.IngestBatches.AsNoTracking().Where(row => row.UserId == userId);
+        var batches = store.IngestBatches.AsNoTracking().Where(row => row.UserId == userId && !row.ActivitySummaryGap);
         var activityLastSyncedAt = await batches.MaxAsync(row => (DateTimeOffset?)row.LastSyncedAt, cancellationToken);
         var dailyFormLastSyncedAt = await batches.Where(row => row.Version >= IngestBatch.FirstDailyFormVersion)
             .MaxAsync(row => (DateTimeOffset?)row.LastSyncedAt, cancellationToken);

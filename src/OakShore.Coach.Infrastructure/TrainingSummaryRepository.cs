@@ -16,7 +16,7 @@ public sealed class TrainingSummaryRepository(AthleteProfileStore store) : ITrai
 
         await using var transaction = await store.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         var batches = await store.IngestBatches.AsNoTracking()
-            .Where(row => row.UserId == userId && row.FromDate <= to && row.ToDate >= from)
+            .Where(row => row.UserId == userId && !row.ActivitySummaryGap && row.FromDate <= to && row.ToDate >= from)
             .Select(row => new SyncedActivityRange(row.FromDate, row.ToDate, row.LastSyncedAt))
             .ToArrayAsync(cancellationToken);
         var records = await activities.OrderBy(row => row.ActivityId)

@@ -14,8 +14,10 @@ its rules.** An IngestBatch carries a `backfill` flag, and the importer sets it 
 every batch it posts.
 
 1. **A Backfill fills gaps only.** An Activity, SleepNight or DailySummary already
-   stored is left exactly as it is: no figure, no archived `garminResponse`, no
-   ExerciseSet or time in zones changes. API-derived data always wins, as
+   stored keeps its base fields, archived `garminResponse`, ExerciseSets and time
+   in HeartRateZones. The exception is unknown Activity summary measurements and
+   each unknown SelfEvaluation rating, which an export can fill by matching the
+   Garmin Activity ID within the user. Supplied API values always win, as
    [ticket 10](../../.scratch/03-garmin-sync/issues/10-export-fit-per-set-detail.md)
    already requires for per-set detail.
 2. **A Backfill is not a sync.** It leaves no IngestBatch record behind, so it

@@ -11,6 +11,9 @@ the daily summary and training status (ADR 0010, ADR 0011, ADR 0012)."""
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
+import hashlib
 import json
 import os
 import re
@@ -24,6 +27,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import sync_sign_in
+from atomic_file import write_replacing
 from sync_run import SyncRun
 from sync_slot import AlreadyRunning, sync_slot
 from watermark import Watermark
@@ -102,9 +106,27 @@ def activity_from_garmin(entry: dict[str, Any]) -> dict[str, Any]:
         ("averageSpeedMetersPerSecond", "averageSpeed"),
         ("averageHeartRateBpm", "averageHR"),
         ("peakHeartRateBpm", "maxHR"),
+        ("elevationGainMeters", "elevationGain"),
+        ("elevationLossMeters", "elevationLoss"),
+        ("aerobicTrainingEffect", "aerobicTrainingEffect"),
+        ("anaerobicTrainingEffect", "anaerobicTrainingEffect"),
+        ("activityTrainingLoad", "activityTrainingLoad"),
+        ("averageRunningCadenceStepsPerMinute", "averageRunningCadenceInStepsPerMinute"),
+        ("averageCyclingCadenceRevolutionsPerMinute", "averageBikingCadenceInRevPerMinute"),
+        ("averagePowerWatts", "avgPower"),
+        ("normalizedPowerWatts", "normPower"),
     ):
         if (value := entry.get(source)) is not None:
             activity[field] = value
+    if (stride_length := entry.get("avgStrideLength")) is not None:
+        activity["averageStrideLengthMeters"] = stride_length / 100
+    marker = entry.get("hasIntensityIntervals")
+    if marker is None:
+        groups = {group.get("splitType") for group in entry.get("splitSummaries") or []}
+        if {"INTERVAL_ACTIVE", "INTERVAL_RECOVERY"} <= groups:
+            marker = True
+    if isinstance(marker, bool):
+        activity["intervalMarker"] = marker
     return activity
 
 
@@ -248,18 +270,39 @@ def vo2max_estimates_from_garmin(day: date, payload: dict[str, Any] | None) -> l
     return estimates
 
 
+def activity_recording_day(entry: dict[str, Any], listed_day: date) -> date:
+    local = entry.get("startTimeLocal")
+    return datetime.fromisoformat(local).date() if local else listed_day
+
+
+def collect_self_evaluation(activity: dict[str, Any], garmin: GarminActivityClient) -> None:
+    summary = garmin.get_activity_summary(activity["activityId"])
+    for field, source in (("perceivedEffort", "directWorkoutRpe"), ("feeling", "directWorkoutFeel")):
+        if (value := summary.get(source)) is not None:
+            activity[field] = value
+    activity["selfEvaluationChecked"] = True
+
+
+SelfEvaluationStatus = Callable[[list[int]], list[dict[str, Any]]]
+
+
 def activity_batch(
     day: date,
     garmin: GarminActivityClient,
     sport_profiles: Callable[[], list[dict[str, Any]]],
+    today: date | None = None,
+    evaluation_status: SelfEvaluationStatus | None = None,
 ) -> dict[str, Any]:
     activities = []
+    eligible = []
     for entry in garmin.list_activities(day, day):
         activity = activity_from_garmin(entry)
         if activity["typeKey"] not in STRENGTH_TYPE_KEYS and (
                 time_in_heart_rate_zones := time_in_heart_rate_zones_from_garmin(entry)):
             activity["timeInHeartRateZones"] = time_in_heart_rate_zones
         activities.append(activity)
+        if today is not None and activity_recording_day(entry, day) < today:
+            eligible.append(activity)
     batch: dict[str, Any] = {
         "activityRange": {"fromDate": day.isoformat(), "toDate": day.isoformat()},
         "activities": activities,
@@ -270,6 +313,12 @@ def activity_batch(
         if activity["typeKey"] in STRENGTH_TYPE_KEYS:
             activity["exerciseSets"] = [exercise_set_from_garmin(item)
                                         for item in garmin.get_exercise_sets(activity["activityId"])]
+    if eligible and evaluation_status is not None:
+        checked = {item["activityId"] for item in evaluation_status([a["activityId"] for a in eligible])
+                   if item["checked"]}
+        for activity in eligible:
+            if activity["activityId"] not in checked:
+                collect_self_evaluation(activity, garmin)
     return batch
 
 
@@ -277,8 +326,10 @@ def day_batch(
     day: date,
     garmin: GarminActivityClient,
     sport_profiles: Callable[[], list[dict[str, Any]]],
+    today: date | None = None,
+    evaluation_status: SelfEvaluationStatus | None = None,
 ) -> dict[str, Any]:
-    batch = activity_batch(day, garmin, sport_profiles)
+    batch = activity_batch(day, garmin, sport_profiles, today, evaluation_status)
     sleep_night = sleep_night_from_garmin(day, garmin.get_sleep_night(day))
     daily_summary = daily_summary_from_garmin(day, garmin.get_daily_summary(day))
     training_status = garmin.get_training_status(day)
@@ -300,6 +351,7 @@ def sync_days(
     watermark: Watermark,
     garmin: GarminActivityClient,
     post: Callable[[dict[str, Any]], Any],
+    evaluation_status: SelfEvaluationStatus | None = None,
 ) -> tuple[int, int, int]:
     """Sync days in the order given, up to the ceiling; returns (days, Activities, days left)."""
     if max_days < 1:
@@ -307,7 +359,7 @@ def sync_days(
     sport_profiles = sport_profiles_once(garmin)
     activity_count = 0
     for day in days[:max_days]:
-        batch = day_batch(day, garmin, sport_profiles)
+        batch = day_batch(day, garmin, sport_profiles, today, evaluation_status)
         post(batch)
         activity_count += len(batch["activities"])
         # Today is synced but never completed, so the next run picks up the rest of it.
@@ -325,6 +377,7 @@ def run(
     watermark: Watermark,
     garmin: GarminActivityClient,
     post: Callable[[dict[str, Any]], Any],
+    evaluation_status: SelfEvaluationStatus | None = None,
 ) -> tuple[int, int, int]:
     """Sync an explicit inclusive range most recent first, completed days included."""
     if start > end:
@@ -333,7 +386,7 @@ def run(
     if end > today:
         raise ValueError("to date must be no later than today")
     days = [end - timedelta(days=offset) for offset in range((end - start).days + 1)]
-    return sync_days(days, today, max_days, watermark, garmin, post)
+    return sync_days(days, today, max_days, watermark, garmin, post, evaluation_status)
 
 
 def run_watermark(
@@ -343,9 +396,97 @@ def run_watermark(
     watermark: Watermark,
     garmin: GarminActivityClient,
     post: Callable[[dict[str, Any]], Any],
+    evaluation_status: SelfEvaluationStatus | None = None,
 ) -> tuple[int, int, int]:
     """Sync the days the Watermark does not cover, most recent first."""
-    return sync_days(watermark.pending_days(earliest, today), today, max_days, watermark, garmin, post)
+    return sync_days(watermark.pending_days(earliest, today), today, max_days, watermark, garmin, post, evaluation_status)
+
+
+def fill_activity_summary_gap(
+    start: date,
+    cutover: date,
+    today: date,
+    max_days: int,
+    checkpoint: Path,
+    garmin: GarminActivityClient,
+    post: Callable[[dict[str, Any]], Any],
+    evaluation_status: SelfEvaluationStatus,
+) -> dict[str, Any]:
+    if start > cutover or cutover > today or max_days < 1:
+        raise ValueError("Activity summary gap requires ordered past or current bounds and a positive day limit")
+    bounds = {"fromDate": start.isoformat(), "toDate": cutover.isoformat()}
+    state = json.loads(checkpoint.read_text(encoding="utf-8")) if checkpoint.exists() else {
+        "range": bounds, "days": {},
+    }
+    if state["range"] != bounds:
+        raise ValueError("Activity summary gap checkpoint belongs to a different date range")
+    checked_days = state["days"]
+
+    def save() -> None:
+        write_replacing(checkpoint, json.dumps(state))
+
+    try:
+        remaining = max_days
+        for offset in range((cutover - start).days + 1):
+            day = start + timedelta(days=offset)
+            key = day.isoformat()
+            progress = checked_days.get(key)
+            if progress is not None and progress["complete"]:
+                continue
+            if remaining == 0:
+                break
+            remaining -= 1
+            if progress is None or (not progress["closedDay"] and day < today):
+                entries = garmin.list_activities(day, day)
+                previous = {item["summary"]["activityId"]: item
+                            for item in (progress or {}).get("activities", [])}
+                for entry in entries:
+                    activity = activity_from_garmin(entry)
+                    item = previous.setdefault(activity["activityId"], {})
+                    item["recordingDay"] = activity_recording_day(entry, day).isoformat()
+                    item["summary"] = {**item.get("summary", {}), **activity}
+                progress = {"activities": list(previous.values()), "complete": False,
+                            "closedDay": day < today}
+                checked_days[key] = progress
+                save()
+            items = progress["activities"]
+            eligible = [item["summary"] for item in items
+                        if item["recordingDay"] < today.isoformat() and not item.get("accounted")]
+            if eligible:
+                statuses = {item["activityId"]: item
+                            for item in evaluation_status([activity["activityId"] for activity in eligible])}
+                for item in items:
+                    if item["recordingDay"] >= today.isoformat() or item.get("accounted"):
+                        continue
+                    activity = item["summary"]
+                    stored = statuses.get(activity["activityId"], {})
+                    if not (stored.get("checked") or stored.get("hasBothRatings")
+                            or activity.get("selfEvaluationChecked")):
+                        collect_self_evaluation(activity, garmin)
+                    item["accounted"] = True
+                    progress["delivered"] = False
+                    save()
+            if not progress.get("delivered"):
+                post({"version": 2, "activitySummaryGap": True,
+                      "activityRange": {"fromDate": key, "toDate": key},
+                      "activities": [item["summary"] for item in items]})
+                progress["delivered"] = True
+            progress["complete"] = day < today and all(item.get("accounted") for item in items)
+            save()
+    finally:
+        report = {
+            **bounds,
+            "daysChecked": len(checked_days),
+            "daysTotal": (cutover - start).days + 1,
+            "activitiesProcessed": len({item["summary"]["activityId"] for progress in checked_days.values()
+                                        if progress.get("delivered") for item in progress["activities"]}),
+            "pendingChecks": sum(not item.get("accounted") or not progress.get("delivered")
+                                 for progress in checked_days.values() for item in progress["activities"]),
+            "complete": (len(checked_days) == (cutover - start).days + 1
+                         and all(progress["complete"] for progress in checked_days.values())),
+        }
+        print(json.dumps(report))
+    return report
 
 
 def run_unless_already_running(
@@ -378,9 +519,10 @@ class _RejectIngestRedirects(HTTPRedirectHandler):
 def post_to_ingest(
     url: str,
     token: Callable[[], str],
-    batch: dict[str, Any],
+    batch: dict[str, Any] | list[int],
     sleep: Callable[[float], None] = time.sleep,
-) -> None:
+    *, read_result: bool = False,
+) -> Any:
     endpoint = urlsplit(url)
     if endpoint.scheme != "https" and not (
             endpoint.scheme == "http" and endpoint.hostname == "127.0.0.1"
@@ -398,7 +540,7 @@ def post_to_ingest(
             with build_opener(_RejectIngestRedirects()).open(request, timeout=60) as response:
                 if response.status != 200:
                     raise RuntimeError(f"Ingest returned HTTP {response.status}")
-            return
+                return json.load(response) if read_result else None
         except HTTPError as error:
             try:
                 if not 500 <= error.code < 600:
@@ -448,6 +590,20 @@ def ingest_token(parser: argparse.ArgumentParser, args: argparse.Namespace) -> C
                                    args.client_id, args.resource).access_token
 
 
+def activity_summary_state_key(endpoint: str, bearer: str) -> str:
+    # The API validates the signature. These claims only select local state.
+    try:
+        payload = bearer.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        issuer, subject = claims["iss"], claims["sub"]
+        if not (isinstance(issuer, str) and issuer and isinstance(subject, str) and subject):
+            raise ValueError
+    except (IndexError, KeyError, TypeError, ValueError, binascii.Error) as error:
+        raise ValueError("The Coach access token must identify its issuer and athlete") from error
+    identity = json.dumps([endpoint.rstrip("/"), issuer, subject]).encode()
+    return hashlib.sha256(identity).hexdigest()
+
+
 def env_date(name: str) -> date | None:
     value = os.environ.get(name)
     return date.fromisoformat(value) if value else None
@@ -466,6 +622,8 @@ def main() -> int:
     parser.add_argument("--watermark-file",
                         default=os.environ.get("COACH_SYNC_WATERMARK")
                         or "~/.coach-sync/watermark.json")
+    parser.add_argument("--activity-summary-gap", type=Path, metavar="EXPORT_ARCHIVE",
+                        help="fill the Activity summary gap from the archive through the recorded cutover")
     parser.add_argument("--token-dir", help="overrides GARMINTOKENS and ~/.garminconnect")
     parser.add_argument("--pace", type=float, default=4.0)
     add_machine_arguments(parser)
@@ -520,7 +678,9 @@ def main() -> int:
         parser.error("--from-date must be no later than --to-date")
     if explicit and args.to_date > date.today():
         parser.error("--to-date must be no later than today")
-    if not explicit and args.earliest_date is None:
+    if explicit and args.activity_summary_gap is not None:
+        parser.error("--activity-summary-gap uses the archive and cutover instead of explicit dates")
+    if not explicit and args.activity_summary_gap is None and args.earliest_date is None:
         parser.error("--earliest-date or COACH_SYNC_EARLIEST_DATE is required"
                      " for a run without dates")
     if args.max_days < 1:
@@ -543,20 +703,57 @@ def main() -> int:
         garmin = GarminActivityClient.from_login(load_token_client(args.token_dir, args.pace),
                                                  args.pace)
 
+        state_key = None
+
+        def state_directory(bearer: str) -> Path:
+            nonlocal state_key
+            key = activity_summary_state_key(args.ingest_url, bearer)
+            if state_key is not None and state_key != key:
+                raise RuntimeError("The Coach sign-in changed during the Activity sync")
+            state_key = key
+            return slot_file.parent / "activity-summaries" / key
+
+        def scoped_token() -> str:
+            bearer = token()
+            state_directory(bearer)
+            return bearer
+
         def post(batch: dict[str, Any]) -> None:
             nonlocal stage
             stage = f"Sending {batch['activityRange']['fromDate']} to Coach"
-            post_to_ingest(args.ingest_url, token, batch)
+            post_to_ingest(args.ingest_url, scoped_token, batch)
+            cutover_file = slot_file.parent / "activity-summaries" / state_key / "cutover.txt"
+            if not cutover_file.exists():
+                write_replacing(cutover_file, date.today().isoformat())
             history.delivered(batch)
             stage = "Reading Garmin or saving the Watermark"
+
+        def evaluation_status(activity_ids: list[int]) -> list[dict[str, Any]]:
+            return post_to_ingest(args.ingest_url.rstrip("/") + "/self-evaluation-status",
+                                  scoped_token, activity_ids, read_result=True)
+
+        if args.activity_summary_gap is not None:
+            from import_export_archive import latest_activity_recording_day
+
+            directory = state_directory(token())
+            cutover_file = directory / "cutover.txt"
+            if not cutover_file.exists():
+                raise RuntimeError("Run the expanded normal sync successfully before filling the Activity summary gap")
+            start = latest_activity_recording_day(args.activity_summary_gap.expanduser())
+            cutover = date.fromisoformat(cutover_file.read_text(encoding="utf-8"))
+            fill_activity_summary_gap(start, cutover, date.today(), args.max_days,
+                                      directory / "gap.json", garmin,
+                                      lambda batch: post_to_ingest(args.ingest_url, scoped_token, batch),
+                                      evaluation_status)
+            return
 
         watermark = Watermark(Path(args.watermark_file).expanduser())
         if explicit:
             days, count, left = run(args.from_date, args.to_date, date.today(), args.max_days,
-                                    watermark, garmin, post)
+                                    watermark, garmin, post, evaluation_status)
         else:
             days, count, left = run_watermark(date.today(), args.earliest_date, args.max_days,
-                                              watermark, garmin, post)
+                                              watermark, garmin, post, evaluation_status)
         remaining = left
         print(f"Synced {days} days ({count} Activities); {left} days remaining")
 

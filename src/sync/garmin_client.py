@@ -192,6 +192,12 @@ class GarminActivityClient:
             return json.loads(response.content)
         raise AssertionError("unreachable")
 
+    def get_activity_summary(self, activity_id: int) -> dict[str, Any]:
+        payload = self._get(f"/activity-service/activity/{activity_id}", {})
+        if not isinstance(payload, dict) or not isinstance(payload.get("summaryDTO"), dict):
+            raise RuntimeError("Garmin Activity response carried no summary object")
+        return payload["summaryDTO"]
+
     def get_exercise_sets(self, activity_id: int) -> list[dict[str, Any]]:
         payload = self._get(f"/activity-service/activity/{activity_id}/exerciseSets", {})
         if not isinstance(payload, dict):

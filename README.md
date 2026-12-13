@@ -1088,11 +1088,10 @@ $env:COACH_INGEST_URL = 'https://<app-host>/ingest'
 python src/sync/import_export_archive.py "$HOME\Downloads\<the export>.zip" --export-set-index export-set-index.json
 ```
 
-Without `--export-set-index` the archive imports exactly as before, its Activities
-unenriched. With it, each Activity is posted together with the ExerciseSets the
-index holds for its start time, in the same Backfill: posted in a later one they
-would be dropped, because a Backfill naming an Activity the store already holds is
-dropped whole.
+The archive supplies Activity summaries with or without `--export-set-index`.
+With the index, ExerciseSets travel with their Activity in the same Backfill.
+On an existing Activity, ingest fills unknown summary fields and preserves its
+ExerciseSets.
 
 Point it at the zip as downloaded or at the folder it was unpacked to; both import
 alike. It never imports or constructs the Garmin client and makes no call to
@@ -1105,7 +1104,7 @@ reading every date-chunked file of each kind:
 
 | Files | Becomes |
 | --- | --- |
-| `*summarizedActivities*.json` | Activities: identity, start, type, duration, distance and strength totals |
+| `*summarizedActivities*.json` | Activities with base fields, summary measurements, interval evidence and SelfEvaluation ratings |
 | `*sleepData*.json` | SleepNights |
 | `UDSFile*.json` | DailySummaries, with BodyBattery and StressLevel |
 | `*.fit`, through the ExportSetIndex | the ExerciseSets of the strength Activities among them |
@@ -1126,11 +1125,10 @@ differently from the Activity list's; and TrainingLoad and VO2max.
 Where the export and the sync meet, ingest decides
 ([ADR 0014](docs/adr/0014-export-data-is-backfill-only.md)):
 
-- A Backfill fills gaps only. An Activity, SleepNight or DailySummary the store
-  already holds keeps everything it has: its figures, its archived
-  `garminResponse`, its ExerciseSets and time in zones. Data read from the API
-  always wins, and a day the sync reaches after the import replaces the export's
-  version of it.
+- A Backfill inserts missing Activities, SleepNights and DailySummaries. On an
+  existing Activity it fills unknown summary measurements and ratings while
+  preserving base fields, ExerciseSets and time in HeartRateZones. API values
+  take precedence. Existing SleepNights and DailySummaries keep their values.
 - A Backfill is not a sync. No sync time in `get_sync_status` moves, nor its
   latest wellness day; a store holding only imported history reports the counts
   with no sync time.
@@ -1143,6 +1141,22 @@ store — an Activity without its id, start, type or duration, or a day without
 its date — is left out, and the closing line reports how many were. A day whose
 stress Garmin could not measure, which the export writes as a negative level, is
 posted with its level unknown.
+
+### Fill the Activity summary gap
+
+Once normal sync succeeds against an API that accepts the expanded Activity
+summaries, import the ExportArchive using the offline importer above. Use the
+same archive with the saved Coach and Garmin sign-ins for the gap pass.
+
+```powershell
+.\src\sync\run-sync.ps1 --activity-summary-gap "C:\path\to\GarminExport.zip"
+```
+
+The report gives the inclusive bounds, dates checked, unique Activities processed
+and pending SelfEvaluation checks. The command resumes from its checkpoint
+under the SyncSlot directory. Run it again after an interruption or when days
+remain. The cutover day is checked again after it ends to capture late
+Activities. Regular daily coverage and the Watermark come from normal sync.
 
 ## Project boundaries
 

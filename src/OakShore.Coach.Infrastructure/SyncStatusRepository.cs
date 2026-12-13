@@ -61,7 +61,7 @@ public sealed class SyncStatusRepository(AthleteProfileStore store) : ISyncStatu
             .Select(row => (DateTimeOffset?)row.LastObservedAt)
             .MaxAsync(cancellationToken);
         var activityLastSyncedAt = await store.IngestBatches.AsNoTracking()
-            .Where(row => row.UserId == userId)
+            .Where(row => row.UserId == userId && !row.ActivitySummaryGap)
             .Select(row => (DateTimeOffset?)row.LastSyncedAt)
             .MaxAsync(cancellationToken);
         var wellnessBatches = store.IngestBatches.AsNoTracking()

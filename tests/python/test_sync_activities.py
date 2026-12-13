@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src" / "sync"))
 
 from garmin_client import GarminAbort, GarminActivityClient, load_token_client  # noqa: E402
-from sync_activities import post_to_ingest, run  # noqa: E402
+from sync_activities import fill_activity_summary_gap, post_to_ingest, run  # noqa: E402
 from watermark import Watermark  # noqa: E402
 
 
@@ -112,6 +112,91 @@ def local_ingest_server(handler):
 
 
 class ActivitySyncTests(unittest.TestCase):
+    def test_normal_sync_defers_then_checks_self_evaluation_once(self):
+        day = date(2026, 9, 21)
+        entry = {"activityId": 15, "activityType": {"typeKey": "running"},
+                 "startTimeGMT": "2026-09-20 23:15:00", "startTimeLocal": "2026-09-21 01:15:00",
+                 "duration": 30}
+        posted = []
+        checked = set()
+
+        def post(batch):
+            posted.append(batch)
+            checked.update(a["activityId"] for a in batch["activities"] if a.get("selfEvaluationChecked"))
+
+        def evaluation_status(ids):
+            return [{"activityId": activity_id, "checked": activity_id in checked} for activity_id in ids]
+
+        with tempfile.TemporaryDirectory() as directory:
+            watermark = Watermark(Path(directory, "watermark.json"))
+            for offset, summary in enumerate((None, {"directWorkoutFeel": 0, "latitude": 55}, None)):
+                responses = [Response(200, json.dumps([entry]).encode())]
+                if summary is not None:
+                    responses.append(Response(200, json.dumps({"summaryDTO": summary}).encode()))
+                session = Session(*responses, *daily_records(True))
+                run(day, day, day + timedelta(days=offset), 1, watermark,
+                    client(session, []), post, evaluation_status)
+                self.assertEqual(5 + (summary is not None), len(session.calls))
+        first, later, repeated = posted_activities(posted)
+        self.assertNotIn("selfEvaluationChecked", first)
+        self.assertEqual(0, later["feeling"])
+        self.assertTrue(later["selfEvaluationChecked"])
+        self.assertNotIn("perceivedEffort", later)
+        self.assertNotIn("latitude", later)
+        self.assertNotIn("selfEvaluationChecked", repeated)
+
+    def test_gap_resumes_delivery_and_checks_empty_days_and_every_list_page(self):
+        day = date(2026, 9, 21)
+        cutover = day + timedelta(days=1)
+        entries = [{"activityId": index, "activityType": {"typeKey": "running"},
+                    "startTimeGMT": "2026-09-20 23:15:00",
+                    "startTimeLocal": "2026-09-21 01:15:00", "duration": 30}
+                   for index in range(1, 22)]
+        session = Session(
+            Response(200, json.dumps(entries[:20]).encode()),
+            Response(200, json.dumps(entries[20:]).encode()),
+            Response(200, b'{"summaryDTO": {"directWorkoutRpe": 5, "directWorkoutFeel": 0}}'),
+            Response(429),
+        )
+        posted = []
+
+        def evaluation_status(ids):
+            return [{"activityId": activity_id, "checked": False, "hasBothRatings": True}
+                    for activity_id in ids if activity_id not in (20, 21)]
+
+        def interrupted(batch):
+            raise OSError("ingest unavailable")
+
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory, "gap.json")
+            with self.assertRaises(GarminAbort):
+                fill_activity_summary_gap(day, cutover, cutover + timedelta(days=1), 2,
+                                          checkpoint, client(session, []), interrupted, evaluation_status)
+            pending = Session(Response(200, b'{"summaryDTO": {}}'))
+            with self.assertRaises(OSError):
+                fill_activity_summary_gap(day, cutover, cutover + timedelta(days=1), 2,
+                                          checkpoint, client(pending, []), interrupted, evaluation_status)
+            resumed = Session(Response(200, b"[]"))
+            report = fill_activity_summary_gap(day, cutover, cutover + timedelta(days=1), 2,
+                                               checkpoint, client(resumed, []), posted.append,
+                                               evaluation_status)
+
+        self.assertEqual(4, len(session.calls))
+        self.assertEqual(1, len(pending.calls))
+        self.assertTrue(pending.calls[0][1].endswith("/21"))
+        self.assertEqual("20", session.calls[1][2]["params"]["start"])
+        self.assertEqual(1, len(resumed.calls))
+        self.assertEqual(str(cutover), resumed.calls[0][2]["params"]["startDate"])
+        self.assertEqual(2, report["daysChecked"])
+        self.assertEqual(21, report["activitiesProcessed"])
+        self.assertEqual(0, report["pendingChecks"])
+        self.assertTrue(report["complete"])
+        self.assertTrue(posted[0]["activities"][-1]["selfEvaluationChecked"])
+        self.assertNotIn("feeling", posted[0]["activities"][-1])
+        self.assertEqual(5, posted[0]["activities"][-2]["perceivedEffort"])
+        self.assertEqual(0, posted[0]["activities"][-2]["feeling"])
+        self.assertEqual([], posted[1]["activities"])
+
     def test_ingest_retries_the_same_fixture_batch_without_fetching_garmin_again(self):
         attempts, sleeps, tokens = [], [], []
 
@@ -296,7 +381,10 @@ class ActivitySyncTests(unittest.TestCase):
             "distanceMeters", "totalSets", "activeSets", "totalReps", "exerciseSets",
             "elapsedSeconds", "movingSeconds", "averageSpeedMetersPerSecond",
             "averageHeartRateBpm", "peakHeartRateBpm",
+            "aerobicTrainingEffect", "anaerobicTrainingEffect", "intervalMarker",
         }, first.keys())
+        self.assertIs(first["intervalMarker"], False)
+        self.assertEqual(0, first["anaerobicTrainingEffect"])
         for activity in activities:
             if activity["activityId"] in STRENGTH_IDS:
                 self.assertIn("exerciseSets", activity)

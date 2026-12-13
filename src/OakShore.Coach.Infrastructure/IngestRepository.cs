@@ -6,11 +6,22 @@ namespace OakShore.Coach.Infrastructure;
 public sealed class IngestRepository(AthleteProfileStore store, AthleteProfileRepository profiles)
     : IIngestRepository
 {
+    private static T? MergeMeasurement<T>(T? stored, T? supplied, bool backfill) where T : struct =>
+        backfill ? stored ?? supplied : supplied ?? stored;
+
+    public async Task<IReadOnlyList<SelfEvaluationStatus>> ReadSelfEvaluationStatusAsync(
+        string userId, long[] activityIds, CancellationToken cancellationToken) =>
+        await store.Activities.AsNoTracking()
+            .Where(row => row.UserId == userId && activityIds.Contains(row.ActivityId))
+            .Select(row => new SelfEvaluationStatus(row.ActivityId, row.SelfEvaluationChecked == true,
+                row.PerceivedEffort != null && row.Feeling != null))
+            .ToArrayAsync(cancellationToken);
+
     public async Task SaveAsync(string userId, IReadOnlyList<AthleteProfileChange> profileChanges,
-        ActivityRange range, IReadOnlyList<Activity> activities,
+        ActivityRange range, IReadOnlyList<Activity> activities, IReadOnlySet<long> checkedEvaluations,
         IReadOnlyDictionary<long, IReadOnlyList<ExerciseSet>> exerciseSets,
         IReadOnlyList<SportProfile> sportProfiles, IReadOnlyDictionary<long, ActivityTimeInHeartRateZones> timeInHeartRateZones,
-        int version, bool backfill, IReadOnlyList<SleepNight> sleepNights, IReadOnlyList<DailySummary> dailySummaries,
+        int version, bool backfill, bool activitySummaryGap, IReadOnlyList<SleepNight> sleepNights, IReadOnlyList<DailySummary> dailySummaries,
         IReadOnlyList<TrainingLoad> trainingLoads, IReadOnlyList<VO2max> vo2maxEstimates,
         string batchHash, DateTimeOffset lastSyncedAt, CancellationToken cancellationToken)
     {
@@ -23,22 +34,49 @@ public sealed class IngestRepository(AthleteProfileStore store, AthleteProfileRe
         var activityIds = activities.Select(activity => activity.ActivityId).ToArray();
         var existing = await store.Activities.Where(row => row.UserId == userId && activityIds.Contains(row.ActivityId))
             .ToDictionaryAsync(row => row.ActivityId, cancellationToken);
-        // A backfill fills gaps only: an Activity already stored keeps everything it has (ADR 0014).
+        // A Backfill preserves existing ExerciseSets and time in HeartRateZones (ADR 0014).
         if (backfill)
         {
-            activities = activities.Where(activity => !existing.ContainsKey(activity.ActivityId)).ToArray();
             exerciseSets = exerciseSets.Where(entry => !existing.ContainsKey(entry.Key)).ToDictionary();
             timeInHeartRateZones = timeInHeartRateZones.Where(entry => !existing.ContainsKey(entry.Key)).ToDictionary();
         }
         var retyped = new HashSet<long>();
         foreach (var activity in activities)
         {
-            if (!existing.TryGetValue(activity.ActivityId, out var row))
+            var existed = existing.TryGetValue(activity.ActivityId, out var row);
+            if (row is null)
             {
                 row = new ActivityRow { UserId = userId, ActivityId = activity.ActivityId };
                 store.Activities.Add(row);
                 existing[activity.ActivityId] = row;
             }
+            row.ElapsedSeconds = MergeMeasurement(row.ElapsedSeconds, activity.ElapsedSeconds, backfill);
+            row.MovingSeconds = MergeMeasurement(row.MovingSeconds, activity.MovingSeconds, backfill);
+            row.AverageSpeedMetersPerSecond = MergeMeasurement(row.AverageSpeedMetersPerSecond, activity.AverageSpeedMetersPerSecond, backfill);
+            row.AverageHeartRateBpm = MergeMeasurement(row.AverageHeartRateBpm, activity.AverageHeartRateBpm, backfill);
+            row.PeakHeartRateBpm = MergeMeasurement(row.PeakHeartRateBpm, activity.PeakHeartRateBpm, backfill);
+            row.ElevationGainMeters = MergeMeasurement(row.ElevationGainMeters, activity.ElevationGainMeters, backfill);
+            row.ElevationLossMeters = MergeMeasurement(row.ElevationLossMeters, activity.ElevationLossMeters, backfill);
+            row.AerobicTrainingEffect = MergeMeasurement(row.AerobicTrainingEffect, activity.AerobicTrainingEffect, backfill);
+            row.AnaerobicTrainingEffect = MergeMeasurement(row.AnaerobicTrainingEffect, activity.AnaerobicTrainingEffect, backfill);
+            row.ActivityTrainingLoad = MergeMeasurement(row.ActivityTrainingLoad, activity.ActivityTrainingLoad, backfill);
+            row.AverageRunningCadenceStepsPerMinute = MergeMeasurement(row.AverageRunningCadenceStepsPerMinute, activity.AverageRunningCadenceStepsPerMinute, backfill);
+            row.AverageStrideLengthMeters = MergeMeasurement(row.AverageStrideLengthMeters, activity.AverageStrideLengthMeters, backfill);
+            row.AverageCyclingCadenceRevolutionsPerMinute = MergeMeasurement(row.AverageCyclingCadenceRevolutionsPerMinute, activity.AverageCyclingCadenceRevolutionsPerMinute, backfill);
+            row.AveragePowerWatts = MergeMeasurement(row.AveragePowerWatts, activity.AveragePowerWatts, backfill);
+            row.NormalizedPowerWatts = MergeMeasurement(row.NormalizedPowerWatts, activity.NormalizedPowerWatts, backfill);
+            row.IntervalMarker = MergeMeasurement(row.IntervalMarker, activity.IntervalMarker, backfill);
+            row.PerceivedEffort = MergeMeasurement(row.PerceivedEffort, activity.PerceivedEffort, backfill);
+            row.Feeling = MergeMeasurement(row.Feeling, activity.Feeling, backfill);
+            if (checkedEvaluations.Contains(activity.ActivityId))
+                row.SelfEvaluationChecked = true;
+            if (activitySummaryGap && existed)
+            {
+                row.LastSyncedAt = lastSyncedAt;
+                continue;
+            }
+            if (backfill && existed)
+                continue;
             if (row.TypeKey != activity.TypeKey)
                 retyped.Add(activity.ActivityId);
             row.Backfill = backfill;
@@ -47,11 +85,6 @@ public sealed class IngestRepository(AthleteProfileStore store, AthleteProfileRe
             row.TypeKey = activity.TypeKey;
             row.DurationSeconds = activity.DurationSeconds;
             row.DistanceMeters = activity.DistanceMeters;
-            row.ElapsedSeconds = activity.ElapsedSeconds ?? row.ElapsedSeconds;
-            row.MovingSeconds = activity.MovingSeconds ?? row.MovingSeconds;
-            row.AverageSpeedMetersPerSecond = activity.AverageSpeedMetersPerSecond ?? row.AverageSpeedMetersPerSecond;
-            row.AverageHeartRateBpm = activity.AverageHeartRateBpm ?? row.AverageHeartRateBpm;
-            row.PeakHeartRateBpm = activity.PeakHeartRateBpm ?? row.PeakHeartRateBpm;
             row.TotalSets = activity.TotalSets;
             row.ActiveSets = activity.ActiveSets;
             row.TotalReps = activity.TotalReps;
@@ -120,7 +153,7 @@ public sealed class IngestRepository(AthleteProfileStore store, AthleteProfileRe
         await SaveDailySummariesAsync(userId, dailySummaries, backfill, cancellationToken);
         await SaveTrainingLoadsAsync(userId, trainingLoads, cancellationToken);
         await SaveVO2maxEstimatesAsync(userId, vo2maxEstimates, cancellationToken);
-        // A backfill is not a sync, so it leaves no IngestBatch for freshness to read.
+        // Gap deliveries retain their hash for replay detection and are excluded from coverage.
         if (!backfill)
         {
             var dates = range.Validate();
@@ -131,7 +164,8 @@ public sealed class IngestRepository(AthleteProfileStore store, AthleteProfileRe
                 FromDate = dates.From,
                 ToDate = dates.To,
                 LastSyncedAt = lastSyncedAt,
-                Version = version
+                Version = version,
+                ActivitySummaryGap = activitySummaryGap
             });
         }
         await store.SaveChangesAsync(cancellationToken);

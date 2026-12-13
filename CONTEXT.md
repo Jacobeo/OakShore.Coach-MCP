@@ -286,11 +286,18 @@ _Avoid_: upload, payload
 
 **Backfill**:
 An IngestBatch that fills gaps in the stored history rather than syncing it
-(ADR 0014). It stores only the Activities, SleepNights and DailySummaries the store
-does not already hold and changes nothing that it does, so data read from the API
-always wins. It is not a sync: it moves no sync time and no latest date reached.
+(ADR 0014). It inserts missing Activities, SleepNights and DailySummaries and
+fills unknown Activity summary measurements and SelfEvaluation ratings on matches.
+Supplied API values take precedence. Existing base fields, ExerciseSets and time
+in HeartRateZones are preserved. It is not a sync: it moves no sync time and no latest date reached.
 The ExportArchive enters the store only as Backfills.
 _Avoid_: history sync, catch-up, initial load
+
+**Activity summary gap**:
+The inclusive range from the latest ExportArchive Activity's local recording day
+through the first successful normal sync with Activity summaries. Gap deliveries
+record Garmin observations and can be replayed independently of the Watermark and
+regular daily sync coverage.
 
 **SyncAlert**:
 One email notification about a run that gave up, sent from the home machine to the
