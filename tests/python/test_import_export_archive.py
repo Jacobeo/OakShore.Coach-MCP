@@ -56,9 +56,10 @@ class ExportArchiveImportTests(unittest.TestCase):
     def test_archive_interval_groups_and_ratings_are_reduced_to_summary_values(self):
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory)
-            base = {"activityType": "running", "startTimeGmt": 1789060377000, "duration": 60000}
-            active = {"splitType": 3, "latitude": 55}
-            recovery = {"splitType": 7, "longitude": 12}
+            base = {"activityType": "running", "startTimeGmt": 1577880000000, "duration": 60000}
+            # Keep the active and recovery type codes from a known interval Activity in the export.
+            active = {"type": 3, "latitude": 55}
+            recovery = {"type": 7, "longitude": 12}
             records = [
                 {**base, "activityId": 10, "splitSummaries": [active, recovery],
                  "workoutRpe": 4, "workoutFeel": 0},
@@ -67,10 +68,20 @@ class ExportArchiveImportTests(unittest.TestCase):
             (archive / "athlete_1_summarizedActivities.json").write_text(
                 json.dumps([{"summarizedActivitiesExport": records}]), encoding="utf-8")
             activities = posted_activities(imported(archive, export_set_index={}))
-        self.assertTrue(activities[10]["intervalMarker"])
-        self.assertEqual(4, activities[10]["perceivedEffort"])
-        self.assertEqual(0, activities[10]["feeling"])
-        self.assertNotIn("splitSummaries", activities[10])
+            self.assertEqual({
+                "activityId": 10,
+                "activityName": None,
+                "startTimeUtc": "2020-01-01T12:00:00Z",
+                "typeKey": "running",
+                "durationSeconds": 60.0,
+                "distanceMeters": None,
+                "totalSets": None,
+                "activeSets": None,
+                "totalReps": None,
+                "intervalMarker": True,
+                "perceivedEffort": 4,
+                "feeling": 0,
+            }, activities[10])
         self.assertNotIn("intervalMarker", activities[11])
 
     def test_the_strength_activitys_fit_exercise_sets_ride_in_the_same_backfill_as_the_activity(self):

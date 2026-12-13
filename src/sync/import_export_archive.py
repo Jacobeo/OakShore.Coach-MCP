@@ -72,7 +72,7 @@ def activity_from_export(record: dict[str, Any]) -> dict[str, Any] | None:
             entry[target] = value * factor
     group_types = {3: "INTERVAL_ACTIVE", 7: "INTERVAL_RECOVERY"}
     entry["splitSummaries"] = [
-        {"splitType": group_types.get(group.get("splitType"))}
+        {"splitType": group_types.get(group.get("type"))}
         for group in record.get("splitSummaries") or []
     ]
     activity = activity_from_garmin(entry)
