@@ -6,7 +6,7 @@ public sealed record WeekOutline(DateOnly StartDate, DateOnly EndDate, int Order
     internal bool Contains(DateOnly date) => StartDate <= date && date <= EndDate;
 }
 
-public sealed record ScheduledWorkout(DateOnly Date, string Modality, string Description);
+public sealed record ScheduledWorkout(DateOnly Date, string Modality, string Description, string? Name = null);
 
 public sealed record Microcycle(WeekOutline WeekOutline, IReadOnlyList<ScheduledWorkout> ScheduledWorkouts,
     IReadOnlyList<DateOnly> RecoveryDays, DateOnly? WeekOutlineThrough = null, int MacrocycleRevisionIndex = 0,
@@ -41,6 +41,9 @@ public sealed record Microcycle(WeekOutline WeekOutline, IReadOnlyList<Scheduled
             || (workout.Modality != "Cardio" && workout.Modality != "Strength")
             || string.IsNullOrWhiteSpace(workout.Description)))
             throw new ArgumentException("Each ScheduledWorkout requires a date within the WeekOutline, a Cardio or Strength modality, and a description.");
+        if (ScheduledWorkouts.Any(workout => workout.Name is { } name
+            && (string.IsNullOrWhiteSpace(name) || name.Length > 500)))
+            throw new ArgumentException("A ScheduledWorkout name must be 1 to 500 nonblank characters.");
         if (ScheduledWorkouts.Count > 0
             && (outline.CardioCount != ScheduledWorkouts.Count(workout => workout.Modality == "Cardio")
                 || outline.StrengthCount != ScheduledWorkouts.Count(workout => workout.Modality == "Strength")))

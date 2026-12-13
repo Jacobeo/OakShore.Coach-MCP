@@ -19,6 +19,11 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "create-macrocycle", "create
 		docs\skills\create-macrocycle\SKILL.md = docs\skills\create-macrocycle\SKILL.md
 	EndProjectSection
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "prescribe-week", "prescribe-week", "{B64E7ACC-E3EB-42FE-8FEE-E561E292A365}"
+	ProjectSection(SolutionItems) = preProject
+		docs\skills\prescribe-week\SKILL.md = docs\skills\prescribe-week\SKILL.md
+	EndProjectSection
+EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "adr", "adr", "{9ADE9AEC-C3C5-4343-B2DA-B67D0788C92D}"
 	ProjectSection(SolutionItems) = preProject
 		docs\adr\0001-sync-runs-at-home.md = docs\adr\0001-sync-runs-at-home.md
@@ -436,6 +441,7 @@ Global
 	GlobalSection(NestedProjects) = preSolution
 		{D8E04154-D233-4EA3-AB00-1E4BA2D10947} = {EFEE0F68-5713-4B6C-99D6-88F51C08F678}
 		{755DD584-EAA0-40C4-8FEB-7505F719C97C} = {D8E04154-D233-4EA3-AB00-1E4BA2D10947}
+		{B64E7ACC-E3EB-42FE-8FEE-E561E292A365} = {D8E04154-D233-4EA3-AB00-1E4BA2D10947}
 		{9ADE9AEC-C3C5-4343-B2DA-B67D0788C92D} = {EFEE0F68-5713-4B6C-99D6-88F51C08F678}
 		{B3BE0EBF-4AC1-4D9D-A26B-10AD35452E72} = {EFEE0F68-5713-4B6C-99D6-88F51C08F678}
 		{C10CB272-332B-4B5B-AA9E-43E601637523} = {78695B84-ACCE-4F58-B2C0-27DFED237D05}

@@ -272,6 +272,19 @@ interview me for a new Macrocycle.” The interview ends with a complete
 suggestion to approve or reject. See the [ChatGPT Skills guide](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)
 and the [worked example](docs/example-session.md#1-initial-creation-through-the-chatgpt-skill).
 
+### Prescribe a week
+
+Package the [prescribe-week Skill](docs/skills/prescribe-week/) and upload it
+using the same Skills menu. Run this command from the repository root.
+
+```powershell
+Compress-Archive -Path docs/skills/prescribe-week -DestinationPath "$env:TEMP/prescribe-week.zip" -Force
+```
+
+In a ChatGPT chat with Coach selected, ask “Use prescribe-week to prescribe
+my week.” To revise an existing Microcycle, ask “Use prescribe-week to revise
+the rest of this week. I only have Thursday and Sunday evenings free.”
+
 ### Set up Coach
 
 Use the athlete's ChatGPT account on desktop. In **Settings → Security and login**,

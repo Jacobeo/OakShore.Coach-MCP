@@ -22,7 +22,7 @@ public sealed class TrainingSummaryRepository(AthleteProfileStore store) : ITrai
         var records = await activities.OrderBy(row => row.ActivityId)
             .Select(row => new TrainingActivity(row.ActivityId, row.StartTimeUtc, row.TypeKey,
                 row.DurationSeconds, row.DistanceMeters, row.SportProfileName, row.SportProfileRevision,
-                row.Backfill, row.LastSyncedAt))
+                row.Backfill, row.LastSyncedAt, row.ActivityName))
             .ToArrayAsync(cancellationToken);
         var activitiesWithSets = activities
             .Where(activity => EF.Functions.Collate(activity.TypeKey, "Latin1_General_100_BIN2") == TrainingActivity.StrengthTypeKey

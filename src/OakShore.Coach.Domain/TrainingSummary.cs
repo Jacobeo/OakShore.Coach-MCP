@@ -22,7 +22,7 @@ public sealed record Adherence(int Scheduled, int Completed, int Missed, int Unc
 
 public sealed record ScheduledWorkoutAdherence(ScheduledWorkout ScheduledWorkout, string Status, long? ActivityId,
     int SameDayActivityCandidates, int SameDayScheduledWorkoutCandidates, int OtherDateActivityCandidates,
-    bool HasCompleteActivityCoverage);
+    bool HasCompleteActivityCoverage, DateOnly? ActivityDate = null);
 
 public sealed record ModalitySummary(string Modality, int ActivityCount, double DurationSeconds,
     double? DistanceMeters, int ActivitiesWithDistance);
@@ -51,7 +51,8 @@ public sealed record CoveredActivityRange(DateOnly From, DateOnly To,
 
 public sealed record TrainingActivity(
     long ActivityId, DateTimeOffset StartTimeUtc, string TypeKey, double DurationSeconds, double? DistanceMeters,
-    string? SportProfileName, int? SportProfileRevision, bool? Backfill, DateTimeOffset? LastSyncedAt)
+    string? SportProfileName, int? SportProfileRevision, bool? Backfill, DateTimeOffset? LastSyncedAt,
+    string? ActivityName = null)
 {
     public const string StrengthTypeKey = "strength_training";
 
@@ -217,8 +218,18 @@ public sealed class TrainingSummaryService(ITrainingSummaryRepository repository
         const string completed = "completed";
         const string missed = "missed";
         const string insufficientCoverage = "insufficientCoverage";
-        var byWorkout = workouts.ToLookup(workout => (workout.Date, workout.Modality));
-        var byActivity = activities.ToLookup(activity => (activity.UtcDate, activity.Modality));
+        var workoutsByName = workouts.Where(workout => workout.Name is not null)
+            .ToLookup(workout => (workout.Modality, NormalizeName(workout.Name!)));
+        var activitiesByName = activities.Where(activity => activity.ActivityName is not null)
+            .ToLookup(activity => (activity.Modality, NormalizeName(activity.ActivityName!)));
+
+        // Keep Activities with name evidence available only to the corresponding named prescriptions.
+        var byWorkout = workouts.Where(workout => workout.Name is null
+                || !activitiesByName.Contains((workout.Modality, NormalizeName(workout.Name))))
+            .ToLookup(workout => (workout.Date, workout.Modality));
+        var byActivity = activities.Where(activity => activity.ActivityName is null
+                || !workoutsByName.Contains((activity.Modality, NormalizeName(activity.ActivityName))))
+            .ToLookup(activity => (activity.UtcDate, activity.Modality));
         var unmatchedActivitiesByModality = byActivity
             .Where(group => byWorkout[group.Key].Count() != 1 || group.Count() != 1)
             .SelectMany(group => group).ToLookup(activity => activity.Modality);
@@ -233,16 +244,34 @@ public sealed class TrainingSummaryService(ITrainingSummaryRepository repository
             // A same-day delivery may have happened before the athlete finished training.
             var covered = syncedRanges.Any(range => range.From <= workout.Date && workout.Date <= range.To
                 && workout.Date < DateOnly.FromDateTime(range.LastSyncedAt.UtcDateTime));
+
+            if (workout.Name is { } name)
+            {
+                var nameKey = (workout.Modality, NormalizeName(name));
+                var namedCandidates = activitiesByName[nameKey];
+                var namedCount = namedCandidates.Count();
+                if (namedCount > 0)
+                {
+                    var sameDayCount = namedCandidates.Count(activity => activity.UtcDate == workout.Date);
+                    var namedWorkouts = workoutsByName[nameKey];
+                    var matched = namedCount == 1 && namedWorkouts.Count() == 1 ? namedCandidates.Single() : null;
+                    return new ScheduledWorkoutAdherence(workout, matched is null ? "multipleCandidates" : completed,
+                        matched?.ActivityId, sameDayCount, namedWorkouts.Count(candidate => candidate.Date == workout.Date),
+                        namedCount - sameDayCount, covered, matched?.UtcDate);
+                }
+            }
+
             var status = (activityCount, workoutCount, covered, otherDateCount) switch
             {
                 (> 1, _, _, _) or (> 0, > 1, _, _) => "multipleCandidates",
                 (_, _, false, _) => insufficientCoverage,
                 (0, _, true, > 0) => "possibleMovedWorkout",
+                (1, 1, true, _) when workout.Name is not null => "unconfirmedWorkout",
                 (1, 1, true, _) => completed,
                 _ => missed
             };
-            return new ScheduledWorkoutAdherence(workout, status,
-                status == completed ? candidates.Single().ActivityId : null, activityCount, workoutCount, otherDateCount, covered);
+            return new ScheduledWorkoutAdherence(workout, status, status == completed ? candidates.Single().ActivityId : null,
+                activityCount, workoutCount, otherDateCount, covered, status == completed ? workout.Date : null);
         }).ToArray();
 
         return new Adherence(results.Length, results.Count(result => result.Status == completed),
@@ -251,6 +280,8 @@ public sealed class TrainingSummaryService(ITrainingSummaryRepository repository
             results.Count(result => result.Status == insufficientCoverage),
             Math.Max(0, results.Length - ScheduledWorkoutDetailLimit),
             results.OrderByDescending(result => result.ScheduledWorkout.Date).Take(ScheduledWorkoutDetailLimit).ToArray());
+
+        static string NormalizeName(string name) => name.Trim().ToUpperInvariant();
     }
 
     private static ModalitySummary Summarize(string modality, TrainingActivity[] activities)

@@ -245,6 +245,67 @@ public sealed partial class ProfileTests
     }
 
     [Fact]
+    public async Task Training_summary_matches_named_workouts_across_dates_without_double_counting()
+    {
+        var clock = new MutableClock(DateTimeOffset.Parse("2026-10-05T00:00:00Z"));
+        await using var host = new CoachHost(database) { Clock = clock };
+        using var owner = AthleteClient(host, "named-workouts-owner");
+        await CallTool(owner, "set_macrocycle", new
+        {
+            plannedStartDate = "2026-10-05", plannedEndDate = "2026-10-11", goalsTargetDate = "2026-10-11",
+            goals = new[] { new { description = "Build endurance." } },
+            mesocycles = new[] { new { startDate = "2026-10-05", endDate = "2026-10-11",
+                intendedAdaptation = "Aerobic base.", progressionIntent = "Maintain.", recoveryIntent = "Rest." } }
+        });
+        var saved = await CallTool(owner, "prescribe", new
+        {
+            weekOutline = new { startDate = "2026-10-05", endDate = "2026-10-11", order = 1, cardioCount = 6,
+                strengthCount = 0, progressionIntent = "Maintain.", recoveryIntent = "Rest where possible.",
+                substitutionIntent = "Use the indoor bike." },
+            scheduledWorkouts = new[]
+            {
+                Workout("05", "Intervals", "Bike 4x8 W41"), Workout("06", "Easy", "Bike Easy W41"),
+                Workout("05", "Unnamed", null), Workout("07", "Tempo", "Bike Tempo W41"),
+                Workout("08", "Repeat tempo", "Bike Tempo W41"), Workout("10", "Steady", "Bike Steady W41")
+            },
+            recoveryDays = new[] { "2026-10-09" }
+        });
+        Assert.Equal("Bike 4x8 W41", saved.GetProperty("days")[0].GetProperty("scheduledWorkouts")[0].GetProperty("name").GetString());
+        clock.Set(DateTimeOffset.Parse("2026-10-12T00:00:00Z"));
+        using var ingested = await owner.PostAsJsonAsync("/ingest", new
+        {
+            version = 2,
+            activityRange = new { fromDate = "2026-10-05", toDate = "2026-10-11" },
+            activities = new[]
+            {
+                Activity(11, "06", " bike 4X8 w41 "), Activity(12, "05", "Bike Easy W41"),
+                Activity(13, "09", "Bike Tempo W41"), Activity(14, "10", "Cycling"),
+                Activity(15, "07", "Bike 4x8 W41", "strength_training")
+            }
+        });
+        ingested.EnsureSuccessStatusCode();
+
+        var summary = await CallTool(owner, "get_training_summary", new { from = "2026-10-05", to = "2026-10-11" });
+        var adherence = summary.GetProperty("adherence");
+        Assert.Equal(2, adherence.GetProperty("completed").GetInt32());
+        var matches = adherence.GetProperty("scheduledWorkouts").EnumerateArray()
+            .ToDictionary(item => item.GetProperty("scheduledWorkout").GetProperty("description").GetString()!);
+        Assert.Equal(11, matches["Intervals"].GetProperty("activityId").GetInt64());
+        Assert.Equal("2026-10-06", matches["Intervals"].GetProperty("activityDate").GetString());
+        Assert.Equal(12, matches["Easy"].GetProperty("activityId").GetInt64());
+        Assert.Equal("2026-10-05", matches["Easy"].GetProperty("activityDate").GetString());
+        Assert.Equal(JsonValueKind.Null, matches["Unnamed"].GetProperty("activityId").ValueKind);
+        Assert.Equal("multipleCandidates", matches["Tempo"].GetProperty("status").GetString());
+        Assert.Equal("multipleCandidates", matches["Repeat tempo"].GetProperty("status").GetString());
+        Assert.Equal("unconfirmedWorkout", matches["Steady"].GetProperty("status").GetString());
+
+        static object Workout(string day, string description, string? name) =>
+            new { date = $"2026-10-{day}", modality = "Cardio", description, name };
+        static object Activity(long activityId, string day, string activityName, string typeKey = "cycling") =>
+            new { activityId, activityName, startTimeUtc = $"2026-10-{day}T08:00:00Z", typeKey, durationSeconds = 600 };
+    }
+
+    [Fact]
     public async Task Agreed_Macrocycle_revision_preserves_prescription_intent_until_re_prescribed()
     {
         var clock = new MutableClock(DateTimeOffset.Parse("2026-10-05T10:00:00Z"));

@@ -131,8 +131,10 @@ _Avoid_: session, planned workout, template
 
 **ScheduledWorkout**:
 A Workout assigned to a specific date, so that it can be followed on that day.
-Weekly prescription can record its date, modality and authored description
+Weekly prescription can record its date, modality, short name and authored description
 before the Workout has step-level targets for Garmin.
+The athlete can use that name on the recorded Activity to identify completed
+work when the date changes.
 _Avoid_: calendar item, planned session, booking
 
 **TrainingPlan**:

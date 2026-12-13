@@ -42,16 +42,17 @@ with uncertain matches and incomplete synced evidence made explicit.
 
 ## Matching rule
 
-Match a recorded Activity to a ScheduledWorkout only when the Activity's UTC
-start date equals the ScheduledWorkout's prescribed UTC date, their stored
-modalities agree, and each is the other's only candidate. If either side has
-multiple candidates, leave the affected records unmatched and flag the
-uncertainty.
+Within the requested UTC range, match a ScheduledWorkout with a name to a
+recorded Activity with the same name and modality when each is the other's only
+candidate. Compare names ignoring case and surrounding whitespace. Report
+the recorded UTC date on completion. Leave duplicate name matches uncertain.
+Activities in outline-only periods continue to count against the allocation.
 
-Leave moved work unmatched and flag the uncertainty. For ScheduledWorkouts
-without a same-day candidate, report the count of unpaired same-modality
-Activities on other dates within the requested UTC range as possible moved
-work. Stored Activities have no prescription link to confirm a move.
+For unnamed ScheduledWorkouts, match mutual unique candidates by UTC date
+and modality after reserving Activities with name evidence. Date and modality
+alone leave a named ScheduledWorkout uncertain. For ScheduledWorkouts without a
+same-day candidate, report unpaired same-modality Activities on other dates
+as possible moved work.
 
 Assess full Activity coverage using a sync delivery after the ScheduledWorkout's
 UTC date ends. Report coverage independently of observed ambiguity so both
