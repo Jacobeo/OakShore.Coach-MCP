@@ -175,6 +175,9 @@ after a later structural revision.
 
 ## Step 8 — Write back to Garmin
 
+Complete [Activity summaries](../.scratch/06-activity-summaries.md) before
+starting Garmin write-back.
+
 Last, because it is the only step that can damage anything, and by now the
 prescriptions are known to be good.
 

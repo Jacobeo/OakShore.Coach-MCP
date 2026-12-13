@@ -97,6 +97,17 @@ revision it is measured against and the date those boundaries were observed —
 which is not a claim that they were the boundaries in force when it happened.
 _Avoid_: zone summary, intensity breakdown, cardio summary
 
+**IntervalMarker**:
+Garmin's evidence about recorded intervals in an Activity. It represents recorded
+intervals, an explicit report of no intervals, or an unknown result when the
+available evidence is inconclusive.
+_Avoid_: steady-run flag, lap count
+
+**SelfEvaluation**:
+The athlete's ratings of perceived effort and how they felt during an Activity.
+Either rating may be unknown.
+_Avoid_: Training Effect, per-set effort, mood score
+
 **TrainingSummary**:
 Recorded Activity totals by modality for an inclusive UTC date range, with
 Cardio time by observed SportProfile revision, per-Activity StrengthDetail

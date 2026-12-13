@@ -21,6 +21,7 @@ next block of training.
 | 02 | [AthleteProfile vertical slice](02-athlete-profile-vertical-slice.md) | Proves hosting, auth and client reachability with no Garmin involved |
 | 03 | [Garmin sync](03-garmin-sync.md) | The fragile part, attempted only once the rest is known to work |
 | 04 | [Macrocycle and prescription](04-macrocycle-and-prescription.md) | The actual use case |
+| 06 | [Activity summaries](06-activity-summaries.md) | Extends Garmin sync and ExportArchive import with Activity measurements and SelfEvaluation |
 | 05 | [Garmin write-back](05-garmin-writeback.md) | Closes the loop onto the watch |
 
 Specs 01 and 02 exist to attack the two largest unknowns first: whether the
