@@ -306,6 +306,17 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "issues", "issues", "{E402CB
 		.scratch\04-macrocycle-and-prescription\issues\13-weekly-coaching-and-progress-demonstration.md = .scratch\04-macrocycle-and-prescription\issues\13-weekly-coaching-and-progress-demonstration.md
 	EndProjectSection
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "06-activity-summaries", "06-activity-summaries", "{612F9218-23F9-4479-8131-47029608C659}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "issues", "issues", "{2328461E-2C69-424F-9386-38AE5CA7FC9E}"
+	ProjectSection(SolutionItems) = preProject
+		.scratch\06-activity-summaries\issues\01-first-activity-measurements.md = .scratch\06-activity-summaries\issues\01-first-activity-measurements.md
+		.scratch\06-activity-summaries\issues\02-interval-marker-and-remaining-measurements.md = .scratch\06-activity-summaries\issues\02-interval-marker-and-remaining-measurements.md
+		.scratch\06-activity-summaries\issues\03-self-evaluation-after-recording-day.md = .scratch\06-activity-summaries\issues\03-self-evaluation-after-recording-day.md
+		.scratch\06-activity-summaries\issues\04-export-archive-activity-summary-import.md = .scratch\06-activity-summaries\issues\04-export-archive-activity-summary-import.md
+		.scratch\06-activity-summaries\issues\05-full-garmin-history-gap.md = .scratch\06-activity-summaries\issues\05-full-garmin-history-gap.md
+	EndProjectSection
+EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OakShore.Coach.Domain", "src\OakShore.Coach.Domain\OakShore.Coach.Domain.csproj", "{89D300BE-D87A-43D6-B618-F0C071CAA92D}"
@@ -446,6 +457,8 @@ Global
 		{74B3A587-25EC-43EC-AF2E-A8064B40ED0F} = {11A8439E-CB0E-4E89-9E91-B71B70F7FA1D}
 		{49520E4A-8EF7-43BF-9D8F-E6A14B7953DC} = {297033D4-477B-4DB0-ABEE-930136AC31EC}
 		{E402CB64-9D57-456D-B396-18923AE2A607} = {49520E4A-8EF7-43BF-9D8F-E6A14B7953DC}
+		{612F9218-23F9-4479-8131-47029608C659} = {297033D4-477B-4DB0-ABEE-930136AC31EC}
+		{2328461E-2C69-424F-9386-38AE5CA7FC9E} = {612F9218-23F9-4479-8131-47029608C659}
 		{89D300BE-D87A-43D6-B618-F0C071CAA92D} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{964BCB3B-A2FD-4FD1-A774-78123BE72130} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{8DF631A1-F9B9-4246-9D14-BDD45E5ADF0C} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
